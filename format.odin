@@ -16,7 +16,6 @@ PNG_Error :: enum {
 USTX_Error :: enum {
 	None,
 	Unsupported_Version,
-	Unsupported_Tile_Size,
 	Invalid_Section,
 	Invalid_Section_Order,
 }

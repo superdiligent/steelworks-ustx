@@ -1,25 +1,27 @@
 package ustx
-
-import "core:math"
-
-MESH_MAX_TRIANGLES :: 1024
-MESH_MAX_VERTICES :: 3 * MESH_MAX_TRIANGLES
-
 //
-// Position axes, are guaranteed to always be written as X, Y, Z.
-// z  y
-// | /
-// |/__ x
+// Position axes are guaranteed to always be written as x, y, z in the
+// same right-handed system as Hammer for the Source engine.
 //
-Position3D :: [3]i16le
+// Combined                      | Positive               | Negative
+//           +z   -y             |                 +z     |           -y
+//            |   /              |                 |      |           /
+//            |  /               |                 |      |          /
+//            | /                |                 |      |         /
+// +x ________|/________ -x      |      +x ________|      |        /________ -x
+//           /|                  |                /       |       |
+//          / |                  |               /        |       |
+//         /  |                  |              /         |       |
+//        /   |                  |             /          |       |
+//      +y   -z                  |           +y           |      -z
 //
-// We will make the minimum step size for mesh geometry (positioning of
-// vertices) 5mm, i.e. 0.005m
+// For the hand rule, your thumb is Z, your index finger is x and your
+// middle finger is y.
 //
-MESH_STEP_SIZE_MM :: 5
-MESH_STEP_SIZE_CM :: 0.5
-MESH_STEP_SIZE_DM :: 0.05
-MESH_STEP_SIZE_M :: 0.005
+// Positive rotation, for the positive end of any axis then runs counter
+// clockwise.
+//
+Position3D :: [3]f32le
 //
 // Origin should be used in a way where the mesh is "placed at" origin
 // and the world can "turn around" the object e.g. under a persons feet,
@@ -27,12 +29,12 @@ MESH_STEP_SIZE_M :: 0.005
 // origin should sit under the base of the flag-pole, because that is
 // what you "rotate".
 //
-MESH_ORIGIN :: Position3D{0, 0, 0}
+ORIGIN_3D :: Position3D{0, 0, 0}
 
 Vertex :: struct #packed {
 	//
-	// Positions in 3D will be recorded as number of steps from origin,
-	// i.e. n steps of 5mm.
+	// Positions in 3D will be recorded as metres from origin, in f32 which
+	// gives us reduced precision the further you go from origin.
 	//
 	position: Position3D,
 }
@@ -52,37 +54,11 @@ Triangle :: struct #packed {
 	// how you define a, b and c basically tells us which side is the
 	// outside of the triangle.
 	//
-	verts: [3]u16le, // pointers to shared vertex definitions
-	uvs:   [3][2]u8,
+	verts:   [3]u16le, // pointers to shared vertex definitions
+	uvs:     [3][2]u8,
+	surface: u8, // 0 = no surface, N = surfs[N - 1]
 }
-
-// UV is fractional (f32/f16?) coordinates within the image
-// U is "across" (x?)
-// V is "down" (y?)
-// In a PNG image, [0] -> first row, but rows are "v", hence [v][u]
 
 Primitive :: struct {
 	// A distinct sub-mesh
-}
-
-
-steps_to_metres :: proc(vert: Vertex) -> (metres: [3]f32) {
-	for steps, axis in vert.position {
-		metres[axis] = f32(steps) * MESH_STEP_SIZE_M
-	}
-
-	return metres
-}
-
-metres_to_steps :: proc(metres: [3]f32) -> (vert: Vertex, ok: bool) {
-	for m, axis in metres {
-		steps := math.round(m / MESH_STEP_SIZE_M)
-
-		if steps > f32(max(i16)) do return {}, false
-		if steps < f32(min(i16)) do return {}, false
-
-		vert.position[axis] = i16le(steps)
-	}
-
-	return vert, true
 }

@@ -9,7 +9,7 @@ import "core:image"
 PNG_PRIVATE_CHUNK_FOURCC :: "usTX"
 PNG_MIN_CHUNK_SIZE :: 12 // 4 byte length, 4 byte fourcc, 4 byte hash
 PNG_MAX_TILES_HORIZONTAL :: 5
-PNG_MAX_TILES_VERTICAL :: 7
+PNG_MAX_TILES_VERTICAL :: 8
 PNG_SIG := [8]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 
 Chunk_Index :: enum u8 {
@@ -102,7 +102,9 @@ write_idat_chunk_to_mesh :: proc(mesh: ^Mesh, chunk: []byte) -> Error {
 	// Inflate chunk to the expected image size inferred from the mesh
 	// tiles allocated.
 	//
-	error_from_compress(deflate.inflate_zlib(&raw, chunk, expected_output_size = raw_size)) or_return
+	error_from_compress(
+		deflate.inflate_zlib(&raw, chunk, expected_output_size = raw_size),
+	) or_return
 
 	if len(raw) != raw_size do return .Invalid_Chunk
 	//
@@ -168,7 +170,9 @@ mesh_to_idat_chunk :: proc(
 	}
 
 	buf: [dynamic]byte
-	error_from_compress(deflate.deflate_zlib_to_dynamic(&buf, raw, allocator = allocator)) or_return
+	error_from_compress(
+		deflate.deflate_zlib_to_dynamic(&buf, raw, allocator = allocator),
+	) or_return
 
 	compressed = buf[:]
 

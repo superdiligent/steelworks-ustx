@@ -1,67 +1,135 @@
 package ustx
 
 import "base:runtime"
+import "core:math"
 
 Mesh_Error :: enum {
 	None,
+	Unsupported_Variant,
 	Unsupported_Tile_Kind,
 	Unsupported_Tile_Count,
 	Unsupported_Skin_Count,
+	Unsupported_Surf_Count,
 	Unsupported_Vert_Count,
 	Unsupported_Face_Count,
+	Invalid_Kind_Palette_Index,
 	Invalid_Tile_Reference,
+	Invalid_Skin_Title,
+	Invalid_Surf,
+	Invalid_Surf_Reference,
 	Invalid_Face_Reference,
 	Invalid_Face,
+	Invalid_Vert_Position,
 	Invalid_UV_Coordinate,
 }
 
 Mesh :: struct {
+	variant: USTX_Variant,
 	//
 	// By using a slice we avoid putting image data on the stack when
-	// creating a mesh
+	// creating a mesh.
 	//
-	tiles: []UV_Tile,
-	kinds: []UV_Tile_Kind,
-	skins: []Mesh_Skin_Index,
-	tints: [TINTS][3]u8,
-	verts: []Vertex,
-	faces: []Triangle,
+	tiles:   []UV_Tile,
+	kinds:   []UV_Tile_Kind,
+	skins:   []Mesh_Skin_Index,
+	tints:   [TINTS][3]u8,
+	surfs:   []Surface,
+	verts:   []Vertex,
+	faces:   []Triangle,
+	// prims: []Primitives
 }
+//
+// Limitations for mesh variants, in order to be able to appropriately
+// and flexibly validate them.
+//
+// [0] -> Minimum number of triangles
+// [1] -> Maximum number of triangles
+//
+@(rodata)
+MESH_VARIANT_LIMITS := [USTX_Variant][2]int {
+	//
+	// As a result of these limits, a new mesh needs to be instantiated
+	// with some basic geometry, i.e.
+	// * Object: 1 triangle, centered at ORIGIN_3D, z=0
+	// * Environment: 2 triangles (square), centered at ORIGIN_3D, z=0
+	// * Material: no geometry
+	//
+	// TBD: We *could* consider treating material files as a 2d mesh with
+	// multiple skins (tiling textures).
+	//
+	.Object      = {1, 1024},
+	.Environment = {2, 16384}, // must be square, can't be less than 2 triangles
+	.Material    = {2, 2}, // we'll configure textures with a single square for rendering
+}
+//
+// Maximum distance from origin, i.e. ±N meters in x, y or z
+//
+MESH_MAX_EXTENT :: 128
 
 
 mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
-	// dimension check?
+	if int(mesh.variant) >= len(USTX_Variant) do return .Unsupported_Variant
 	if len(mesh.kinds) != len(mesh.tiles) do return .Unsupported_Tile_Count
 	if len(mesh.tiles) < MESH_MIN_UV_TILES do return .Unsupported_Tile_Count
 	if len(mesh.tiles) > MESH_MAX_UV_TILES do return .Unsupported_Tile_Count
 	if len(mesh.skins) < 1 do return .Unsupported_Skin_Count
 	if len(mesh.skins) > 255 do return .Unsupported_Skin_Count
-	if len(mesh.verts) > MESH_MAX_VERTICES do return .Unsupported_Vert_Count
-	if len(mesh.verts) < 3 do return .Unsupported_Vert_Count
-	if len(mesh.faces) > MESH_MAX_TRIANGLES do return .Unsupported_Face_Count
-	if len(mesh.faces) < 1 do return .Unsupported_Face_Count
+	if len(mesh.surfs) > MESH_MAX_SURFACES do return .Unsupported_Surf_Count
+	if len(mesh.surfs) < 1 && mesh.variant == .Environment do return .Unsupported_Surf_Count
+	if len(mesh.surfs) > 0 && mesh.variant == .Material do return .Unsupported_Surf_Count
+	if len(mesh.faces) > MESH_VARIANT_LIMITS[mesh.variant][1] do return .Unsupported_Face_Count
+	if len(mesh.faces) < MESH_VARIANT_LIMITS[mesh.variant][0] do return .Unsupported_Face_Count
+	if len(mesh.verts) > len(mesh.faces) * 3 do return .Unsupported_Vert_Count
+	if len(mesh.verts) < min(1, MESH_VARIANT_LIMITS[mesh.variant][0]) * 3 do return .Unsupported_Vert_Count
 
-	for k in mesh.kinds {
+	for k, kind_idx in mesh.kinds {
 		if int(k) >= MESH_NUM_UV_TILE_KINDS do return .Unsupported_Tile_Kind
+
+		plte_min_idx := UV_TILE_KIND_PALETTE_INDICES[k][0]
+		plte_max_idx := UV_TILE_KIND_PALETTE_INDICES[k][1]
+
+		for &row in mesh.tiles[kind_idx] {
+			for px in row {
+				if int(px) < plte_min_idx do return .Invalid_Kind_Palette_Index
+				if int(px) >= plte_max_idx do return .Invalid_Kind_Palette_Index
+			}
+		}
 	}
 
 	for &skin in mesh.skins {
+		if !mesh_skin_title_is_valid(&skin.title) do return .Invalid_Skin_Title
+
 		for tile_idx, kind in skin.tiles {
 			if int(tile_idx) >= len(mesh.tiles) do return .Invalid_Tile_Reference
 			if mesh.kinds[tile_idx] != kind do return .Invalid_Tile_Reference
 		}
 	}
 
+	for surf in mesh.surfs {
+		if !mesh_surface_is_valid(surf) do return .Invalid_Surf
+	}
+
+
+	for vert in mesh.verts {
+		for pos in vert.position {
+			if math.is_nan(pos) do return .Invalid_Vert_Position
+			if math.is_inf(pos) do return .Invalid_Vert_Position
+			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Vert_Position
+		}
+	}
+
 	for face in mesh.faces {
 		for vert_idx, i in face.verts {
 			if face.verts[i] == face.verts[(i + 1) % 3] do return .Invalid_Face
-			if int(vert_idx) < 0 do return .Invalid_Face_Reference
 			if int(vert_idx) >= len(mesh.verts) do return .Invalid_Face_Reference
 		}
 		for uv in face.uvs {
 			if uv[0] > UV_TILE_SIZE do return .Invalid_UV_Coordinate
 			if uv[1] > UV_TILE_SIZE do return .Invalid_UV_Coordinate
 		}
+
+		if int(face.surface) == 0 && mesh.variant == .Environment do return .Invalid_Surf_Reference
+		if int(face.surface) > len(mesh.surfs) do return .Invalid_Surf_Reference
 	}
 
 	return nil
@@ -69,8 +137,10 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 
 
 mesh_allocate :: proc(
+	variant: u8,
 	tiles_count: u8,
 	skins_count: u8,
+	surfs_count: u8,
 	verts_count: u16le,
 	faces_count: u16le,
 	allocator := context.allocator,
@@ -82,7 +152,6 @@ mesh_allocate :: proc(
 		mesh_destroy(&mesh, allocator)
 		mesh = {}
 	}
-
 	//
 	// We don't `make` inline because it would lead to mesh_destroy not
 	// being able to delete the property which failed, since the first make
@@ -90,12 +159,15 @@ mesh_allocate :: proc(
 	// given the reference to memory until the second one "succeeds"
 	// (and if it fails this memory is leaked).
 	//
-	mesh = Mesh{}
+	mesh = Mesh {
+		variant = USTX_Variant(variant), // validated later
+	}
 	mesh.tiles = make([]UV_Tile, tiles_count, allocator) or_return
 	mesh.kinds = make([]UV_Tile_Kind, tiles_count, allocator) or_return
 	mesh.skins = make([]Mesh_Skin_Index, skins_count, allocator) or_return
 	mesh.verts = make([]Vertex, verts_count, allocator) or_return
 	mesh.faces = make([]Triangle, faces_count, allocator) or_return
+	mesh.surfs = make([]Surface, surfs_count, allocator) or_return
 
 	return mesh, nil
 }
@@ -104,10 +176,20 @@ mesh_destroy :: proc(mesh: ^Mesh, allocator := context.allocator) {
 	delete(mesh.tiles, allocator)
 	delete(mesh.kinds, allocator)
 	delete(mesh.skins, allocator)
+	delete(mesh.surfs, allocator)
 	delete(mesh.verts, allocator)
 	delete(mesh.faces, allocator)
 }
 
 mesh_skin_uv_tile_of_kind :: proc(mesh: ^Mesh, skin_idx: int, kind: UV_Tile_Kind) -> ^UV_Tile {
 	return &mesh.tiles[mesh.skins[skin_idx].tiles[kind]]
+}
+//
+// We index the surfaces from 1 in order to allow "0" to mean a triangle
+// does not map to any surface.
+//
+mesh_face_surface :: proc(mesh: ^Mesh, face: Triangle) -> ^Surface {
+	if face.surface == 0 do return nil
+
+	return &mesh.surfs[face.surface - 1]
 }

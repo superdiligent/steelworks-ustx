@@ -12,6 +12,7 @@ COLORSPACE_SIZE :: 1 << COLORSPACE_BITS // 256
 // 208 values
 //
 Normals :: [COLORSPACE_SIZE][3]f32
+NORMALS_FIRST :: 0
 NORMALS :: COLORSPACE_SIZE - 48
 
 // Sparse u8 array type where we will store greyscale values, indexes
@@ -21,6 +22,7 @@ NORMALS :: COLORSPACE_SIZE - 48
 // 32 values
 //
 Greys :: [COLORSPACE_SIZE]u8
+GREYS_FIRST :: NORMALS
 GREYS :: 32
 
 //
