@@ -66,10 +66,7 @@ build_engine_palette :: proc "contextless" () {
 		// sphere in a spiral pattern gradually from top to bottom, we end
 		// up with even density between points (a "fair" distribution).
 		//
-		// First we divide our spheres height into 208 bands and we place
-		// one point in the middle of each band.
-		//
-		z := 1 - 2 * (f32(i) + 0.5) / NORMALS
+		z := 1 - f32(i) / NORMALS
 		//
 		// Now take the *sphere* and take a slice of it horizontally and
 		// you get a circle which is small near the poles and wide in the
