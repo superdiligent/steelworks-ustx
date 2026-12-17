@@ -37,6 +37,7 @@ Vertex :: struct #packed {
 	// gives us reduced precision the further you go from origin.
 	//
 	position: Position3D,
+	binding:  Bone_Vertex_Binding, // {} is unresponsive to bones
 }
 
 Triangle :: struct #packed {

@@ -8,9 +8,10 @@ USTX_Header :: struct #packed {
 	variant:     u8, // kind of ustx file: Object, Environment, Material
 	tiles_count: u8,
 	skins_count: u8,
+	surfs_count: u8,
 	verts_count: u16le,
 	faces_count: u16le,
-	surfs_count: u8,
+	bones_count: u8,
 }
 USTX_Section_Name :: [5]u8
 USTX_Section_Header :: struct #packed {
@@ -31,6 +32,7 @@ Section_Index :: enum u8 {
 	SURFS,
 	VERTS,
 	FACES,
+	BONES,
 	// ANIMS, // TBD
 }
 @(rodata)
@@ -42,6 +44,7 @@ SECTION_NAMES := [Section_Index]USTX_Section_Name {
 	.SURFS = "SURFS",
 	.VERTS = "VERTS",
 	.FACES = "FACES",
+	.BONES = "BONES",
 	// .ANIMS = "ANIMS", // TBD
 }
 
@@ -73,6 +76,7 @@ ustx_chunk_to_mesh :: proc(
 		header.surfs_count,
 		header.verts_count,
 		header.faces_count,
+		header.bones_count,
 		allocator,
 	) or_return
 	rest := chunk[size_of(USTX_Header):]
@@ -100,6 +104,8 @@ ustx_chunk_to_mesh :: proc(
 			target = slice.to_bytes(mesh.verts)
 		case .FACES:
 			target = slice.to_bytes(mesh.faces)
+		case .BONES:
+			target = slice.to_bytes(mesh.bones)
 		// case .ANIMS:
 		// TODO
 		}
@@ -130,6 +136,7 @@ mesh_to_ustx_chunk :: proc(
 		surfs_count = u8(len(mesh.surfs)),
 		verts_count = u16le(len(mesh.verts)),
 		faces_count = u16le(len(mesh.faces)),
+		bones_count = u8(len(mesh.bones)),
 	}
 
 	kinds := slice.to_bytes(mesh.kinds)
@@ -137,18 +144,21 @@ mesh_to_ustx_chunk :: proc(
 	surfs := slice.to_bytes(mesh.surfs)
 	verts := slice.to_bytes(mesh.verts)
 	faces := slice.to_bytes(mesh.faces)
+	bones := slice.to_bytes(mesh.bones)
 	kinds_section_size := size_of(USTX_Section_Header) + len(kinds)
 	skins_section_size := size_of(USTX_Section_Header) + len(skins)
 	surfs_section_size := size_of(USTX_Section_Header) + len(surfs)
 	verts_section_size := size_of(USTX_Section_Header) + len(verts)
 	faces_section_size := size_of(USTX_Section_Header) + len(faces)
+	bones_section_size := size_of(USTX_Section_Header) + len(bones)
 	total_size :=
 		size_of(USTX_Header) +
 		kinds_section_size +
 		skins_section_size +
 		surfs_section_size +
 		verts_section_size +
-		faces_section_size
+		faces_section_size +
+		bones_section_size
 
 	out := make([dynamic]byte, 0, total_size, allocator) or_return
 
@@ -158,6 +168,7 @@ mesh_to_ustx_chunk :: proc(
 	append_ustx_section(&out, .SURFS, surfs)
 	append_ustx_section(&out, .VERTS, verts)
 	append_ustx_section(&out, .FACES, faces)
+	append_ustx_section(&out, .BONES, bones)
 
 	return out[:], nil
 }

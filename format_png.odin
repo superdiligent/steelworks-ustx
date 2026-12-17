@@ -103,7 +103,7 @@ write_idat_chunk_to_mesh :: proc(mesh: ^Mesh, chunk: []byte) -> Error {
 	// tiles allocated.
 	//
 	error_from_compress(
-		deflate.inflate_zlib(&raw, chunk, expected_output_size = raw_size),
+		deflate.decompress_zlib(&raw, chunk, expected_output_size = raw_size),
 	) or_return
 
 	if len(raw) != raw_size do return .Invalid_Chunk
@@ -171,7 +171,7 @@ mesh_to_idat_chunk :: proc(
 
 	buf: [dynamic]byte
 	error_from_compress(
-		deflate.deflate_zlib_to_dynamic(&buf, raw, allocator = allocator),
+		deflate.compress_zlib_to_dynamic(&buf, raw, allocator = allocator),
 	) or_return
 
 	compressed = buf[:]

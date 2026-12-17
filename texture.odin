@@ -2,7 +2,6 @@ package ustx
 
 import "core:math"
 import "core:math/linalg"
-import "core:strings"
 //
 // Do not change UV_TILE_SIZE to a value above 255, or it can't be
 // represented in a u8 which is assumed in other parts of the code
@@ -103,70 +102,11 @@ mesh_surface_is_valid :: proc(surf: Surface) -> bool {
 	return true
 }
 
-MESH_SKIN_TITLE_LENGTH :: 24
-Mesh_Skin_Title :: [MESH_SKIN_TITLE_LENGTH]u8
 Mesh_Skin_Index :: struct {
-	title: Mesh_Skin_Title,
+	title: Mesh_Component_Title,
 	tiles: [UV_Tile_Kind]u8, // each skin maps to one tile of each kind
 }
 
 MESH_NUM_UV_TILE_KINDS :: len(UV_Tile_Kind)
 MESH_MIN_UV_TILES :: len(UV_Tile_Kind)
 MESH_MAX_UV_TILES :: PNG_MAX_TILES_HORIZONTAL * PNG_MAX_TILES_VERTICAL
-
-mesh_skin_title_from_string :: proc(str: string) -> (title: Mesh_Skin_Title, ok: bool) {
-	if len(str) == 0 || len(str) > MESH_SKIN_TITLE_LENGTH {
-		return {}, false
-	}
-
-	for r in str {
-		if !mesh_skin_title_character_is_valid(r) {
-			return {}, false
-		}
-	}
-
-	copy(title[:], str)
-
-	return title, true
-}
-
-mesh_skin_title_to_string :: proc(title: ^Mesh_Skin_Title) -> string {
-	return strings.truncate_to_byte(string(title[:]), 0)
-}
-
-mesh_skin_title_is_valid :: proc(title: ^Mesh_Skin_Title) -> bool {
-	str := strings.truncate_to_byte(string(title[:]), 0)
-
-	if len(str) == 0 || len(str) > MESH_SKIN_TITLE_LENGTH {
-		return false
-	}
-
-	for r in str {
-		if !mesh_skin_title_character_is_valid(r) {
-			return false
-		}
-	}
-
-	for c in title[len(str):] {
-		//
-		// No further content after the first zero.
-		//
-		if c != 0 do return false
-	}
-
-	return true
-}
-
-@(private)
-mesh_skin_title_character_is_valid :: proc(r: rune) -> bool {
-	switch r {
-	case 'A' ..= 'Z':
-		return true
-	case '0' ..= '9':
-		return true
-	case '_':
-		return true
-	case:
-		return false
-	}
-}

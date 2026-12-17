@@ -2,6 +2,7 @@ package ustx
 
 import "base:runtime"
 import "core:math"
+import "core:strings"
 
 Mesh_Error :: enum {
 	None,
@@ -12,6 +13,7 @@ Mesh_Error :: enum {
 	Unsupported_Surf_Count,
 	Unsupported_Vert_Count,
 	Unsupported_Face_Count,
+	Unsupported_Bone_Count,
 	Invalid_Kind_Palette_Index,
 	Invalid_Tile_Reference,
 	Invalid_Skin_Title,
@@ -20,6 +22,10 @@ Mesh_Error :: enum {
 	Invalid_Face_Reference,
 	Invalid_Face,
 	Invalid_Vert_Position,
+	Invalid_Vert_Bone_Binding,
+	Invalid_Bone_Title,
+	Invalid_Bone_Sequence,
+	Invalid_Bone_Position,
 	Invalid_UV_Coordinate,
 }
 
@@ -36,6 +42,7 @@ Mesh :: struct {
 	surfs:   []Surface,
 	verts:   []Vertex,
 	faces:   []Triangle,
+	bones:   []Bone,
 	// prims: []Primitives
 }
 //
@@ -81,6 +88,8 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 	if len(mesh.faces) < MESH_VARIANT_LIMITS[mesh.variant][0] do return .Unsupported_Face_Count
 	if len(mesh.verts) > len(mesh.faces) * 3 do return .Unsupported_Vert_Count
 	if len(mesh.verts) < min(1, MESH_VARIANT_LIMITS[mesh.variant][0]) * 3 do return .Unsupported_Vert_Count
+	if len(mesh.bones) > MESH_MAX_BONES do return .Unsupported_Bone_Count
+	if len(mesh.bones) > 0 && mesh.variant != .Object do return .Unsupported_Bone_Count
 
 	for k, kind_idx in mesh.kinds {
 		if int(k) >= MESH_NUM_UV_TILE_KINDS do return .Unsupported_Tile_Kind
@@ -97,7 +106,7 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 	}
 
 	for &skin in mesh.skins {
-		if !mesh_skin_title_is_valid(&skin.title) do return .Invalid_Skin_Title
+		if !mesh_component_title_is_valid(&skin.title) do return .Invalid_Skin_Title
 
 		for tile_idx, kind in skin.tiles {
 			if int(tile_idx) >= len(mesh.tiles) do return .Invalid_Tile_Reference
@@ -116,6 +125,17 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 			if math.is_inf(pos) do return .Invalid_Vert_Position
 			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Vert_Position
 		}
+
+		for bone in vert.binding.bones {
+			if int(bone) > len(mesh.bones) do return .Invalid_Vert_Bone_Binding
+		}
+		//
+		// We should only have "no blending" if there is 0 or 1 bones
+		// bound to the vertex, and if we have some blend, we must
+		// specify two different bones in the binding.
+		//
+		if vert.binding.blend == 0 && vert.binding.bones[1] != 0 do return .Invalid_Vert_Bone_Binding
+		if vert.binding.blend != 0 && vert.binding.bones[0] == vert.binding.bones[1] do return .Invalid_Vert_Bone_Binding
 	}
 
 	for face in mesh.faces {
@@ -132,6 +152,30 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 		if int(face.surface) > len(mesh.surfs) do return .Invalid_Surf_Reference
 	}
 
+	for &bone, i in mesh.bones {
+		if !mesh_component_title_is_valid(&bone.title) do return .Invalid_Bone_Title
+		//
+		// Must be laid out in order (parent -> child) but relationship
+		// is defined in the inverse so that we can have one parent,
+		// multiple children.
+		//
+		if int(bone.parent) > i do return .Invalid_Bone_Sequence
+
+		for pos in bone.head {
+			if math.is_nan(pos) do return .Invalid_Bone_Position
+			if math.is_inf(pos) do return .Invalid_Bone_Position
+			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Bone_Position
+		}
+		for pos in bone.tail {
+			if math.is_nan(pos) do return .Invalid_Bone_Position
+			if math.is_inf(pos) do return .Invalid_Bone_Position
+			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Bone_Position
+		}
+		for &earlier in mesh.bones[:i] {
+			if earlier.title == bone.title do return .Invalid_Bone_Title
+		}
+	}
+
 	return nil
 }
 
@@ -143,6 +187,7 @@ mesh_allocate :: proc(
 	surfs_count: u8,
 	verts_count: u16le,
 	faces_count: u16le,
+	bones_count: u8,
 	allocator := context.allocator,
 ) -> (
 	mesh: Mesh,
@@ -165,9 +210,10 @@ mesh_allocate :: proc(
 	mesh.tiles = make([]UV_Tile, tiles_count, allocator) or_return
 	mesh.kinds = make([]UV_Tile_Kind, tiles_count, allocator) or_return
 	mesh.skins = make([]Mesh_Skin_Index, skins_count, allocator) or_return
+	mesh.surfs = make([]Surface, surfs_count, allocator) or_return
 	mesh.verts = make([]Vertex, verts_count, allocator) or_return
 	mesh.faces = make([]Triangle, faces_count, allocator) or_return
-	mesh.surfs = make([]Surface, surfs_count, allocator) or_return
+	mesh.bones = make([]Bone, bones_count, allocator) or_return
 
 	return mesh, nil
 }
@@ -179,6 +225,7 @@ mesh_destroy :: proc(mesh: ^Mesh, allocator := context.allocator) {
 	delete(mesh.surfs, allocator)
 	delete(mesh.verts, allocator)
 	delete(mesh.faces, allocator)
+	delete(mesh.bones, allocator)
 }
 
 mesh_skin_uv_tile_of_kind :: proc(mesh: ^Mesh, skin_idx: int, kind: UV_Tile_Kind) -> ^UV_Tile {
@@ -192,4 +239,64 @@ mesh_face_surface :: proc(mesh: ^Mesh, face: Triangle) -> ^Surface {
 	if face.surface == 0 do return nil
 
 	return &mesh.surfs[face.surface - 1]
+}
+
+MESH_COMPONENT_TITLE_LENGTH :: 24
+Mesh_Component_Title :: [MESH_COMPONENT_TITLE_LENGTH]u8
+
+mesh_component_title_from_string :: proc(str: string) -> (title: Mesh_Component_Title, ok: bool) {
+	if len(str) == 0 || len(str) > MESH_COMPONENT_TITLE_LENGTH {
+		return {}, false
+	}
+
+	for r in str {
+		if !mesh_component_title_character_is_valid(r) {
+			return {}, false
+		}
+	}
+
+	copy(title[:], str)
+
+	return title, true
+}
+
+mesh_component_title_to_string :: proc(title: ^Mesh_Component_Title) -> string {
+	return strings.truncate_to_byte(string(title[:]), 0)
+}
+
+mesh_component_title_is_valid :: proc(title: ^Mesh_Component_Title) -> bool {
+	str := strings.truncate_to_byte(string(title[:]), 0)
+
+	if len(str) == 0 || len(str) > MESH_COMPONENT_TITLE_LENGTH {
+		return false
+	}
+
+	for r in str {
+		if !mesh_component_title_character_is_valid(r) {
+			return false
+		}
+	}
+
+	for c in title[len(str):] {
+		//
+		// No further content after the first zero.
+		//
+		if c != 0 do return false
+	}
+
+	return true
+}
+
+@(private)
+mesh_component_title_character_is_valid :: proc(r: rune) -> bool {
+	switch r {
+	case 'A' ..= 'Z':
+		return true
+	case '0' ..= '9':
+		return true
+	case '_':
+		return true
+	case:
+		return false
+	}
 }
