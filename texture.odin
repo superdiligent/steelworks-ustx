@@ -22,6 +22,7 @@ UV_Tile_Kind :: enum u8 {
 	Occlusion,
 	Reflection,
 	Emission,
+	Opacity,
 }
 //
 // We map to int instead of u8 so that the max (excl.) of diffuse can be
@@ -34,6 +35,7 @@ UV_TILE_KIND_PALETTE_INDICES := [UV_Tile_Kind][2]int {
 	.Occlusion  = {GREYS_FIRST, TINTS_FIRST},
 	.Reflection = {GREYS_FIRST, TINTS_FIRST},
 	.Emission   = {GREYS_FIRST, TINTS_FIRST},
+	.Opacity    = {GREYS_FIRST, TINTS_FIRST},
 }
 //
 // In order to support tiling textures we need to work out for each

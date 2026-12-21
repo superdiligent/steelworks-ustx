@@ -6,9 +6,22 @@ import "core:encoding/endian"
 import "core:hash"
 import "core:image"
 
+//
+// There are strict limitations on how you can / should name a private
+// chunk which should be following.
+//
+// The minimum chunk size is a 4 byte length, a 4 byte cc and a 4 byte
+// hash.
+//
+// The PNG is laid out such that a single skin mesh sits in one row, as
+// such, if you reuse some of your tiles (normal, occlusion, etc) then
+// you can support this many skins per mesh:
+//
+//   PNG_MAX_TILES_HORIZONTAL * (PNG_MAX_TILES_VERTICAL - 1) + 1
+//
 PNG_PRIVATE_CHUNK_FOURCC :: "usTX"
 PNG_MIN_CHUNK_SIZE :: 12 // 4 byte length, 4 byte fourcc, 4 byte hash
-PNG_MAX_TILES_HORIZONTAL :: 5
+PNG_MAX_TILES_HORIZONTAL :: len(UV_Tile_Kind) // a single skin file is always on one row
 PNG_MAX_TILES_VERTICAL :: 8
 PNG_SIG := [8]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 
