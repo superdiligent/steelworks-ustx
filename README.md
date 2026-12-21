@@ -20,11 +20,8 @@ USTX is a format for embedding a 3D mesh and associated data in the private chun
   <img src=".github/assets/material-wood.png" alt="The wood material's tiles">
 </p>
 
-`.github/assets/window.png`
+> This format is in early development, and no guarantees are made around backwards compatibility at this time.
+
 <p align="center">
   <img src=".github/assets/window.png" alt="The wood material's tiles">
 </p>
-
-
-> This format is in early development, and no guarantees are made around backwards compatibility at this time.
-
