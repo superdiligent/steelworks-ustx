@@ -141,7 +141,7 @@ place_vertex :: proc(bones: []Bone, placements: []Bone_Placement, vert: Vertex) 
 
 Animation_Sequence :: struct #packed {
 	title:       Mesh_Component_Title,
-	frame_count: u8, // you can move a bone a total of 255 times in one clip
+	frame_count: u16le,
 	time:        f32le,
 	loop:        b8,
 }
