@@ -1,22 +1,27 @@
 package ustx
 
+import "core:math"
 import "core:math/linalg"
 
 MESH_MAX_BONES :: 32 // stored as u8
-
-Node :: struct {
-	// Any Node can be animated (has a channel)
-}
-Root :: struct {
-	// The root is a Node (allows us to animate movement in space in some cases)
-}
+MESH_MAX_ANIM_SEQUENCES :: 32
+MESH_QUATERNION_TOLERANCE :: 0.001
 
 Bone :: struct #packed {
-	title:  Mesh_Component_Title,
-	parent: u8,
-	head:   Position3D,
-	tail:   Position3D,
-	// spins: b8, // for wheels? not sure we need this right now / yet
+	title:      Mesh_Component_Title,
+	parent:     u8,
+	head:       Position3D,
+	tail:       Position3D,
+	//
+	// A continuous joint can rotate around unconstrained (e.g. a wheel)
+	// whereas a revoluate joint has a limited range (a set of
+	// constraints) which is more typical in anatomy (e.g. you cannot
+	// turn your upper arm all the way around).
+	//
+	// For a revolute joint we will keep the joint "on the rest pose
+	// side" when blending animations.
+	//
+	continuous: b8,
 }
 
 Bone_Vertex_Binding :: struct #packed {
@@ -131,4 +136,224 @@ place_vertex :: proc(bones: []Bone, placements: []Bone_Placement, vert: Vertex) 
 	// Now let's blend according to the binding setting.
 	//
 	return linalg.lerp(a, b, f32(vert.binding.blend) / 255)
+}
+
+
+Animation_Sequence :: struct #packed {
+	title:       Mesh_Component_Title,
+	frame_count: u8, // you can move a bone a total of 255 times in one clip
+	time:        f32le,
+	loop:        b8,
+}
+
+Animation_Keyframe_Kind :: enum u8 {
+	Turn,
+	Move,
+}
+Animation_Keyframe :: struct #packed {
+	bone: u8, // offset again because 0 is the mesh itself
+	time: f32le,
+	kind: Animation_Keyframe_Kind,
+	vals: [4]f32le, // quaternion if turn, position if move (last number is 0)
+}
+
+sequence_keyframes :: proc(mesh: ^Mesh, index: int) -> []Animation_Keyframe {
+	starts := 0
+	length := mesh.anim_sequences[index].frame_count
+
+	for seq in mesh.anim_sequences[:index] {
+		starts += int(seq.frame_count)
+	}
+
+	return mesh.anim_keyframes[starts:][:length]
+}
+sequence_time :: proc(sequence: Animation_Sequence, time: f32) -> f32 {
+	duration := f32(sequence.time)
+
+	if sequence.loop {
+		return math.wrap(time, duration)
+	} else {
+		return clamp(time, 0, duration)
+	}
+}
+
+Animation_Sequence_Channel_Iterator :: struct {
+	frames: []Animation_Keyframe,
+	at:     int,
+}
+//
+// Each Animation_Sequence is laid out with its keyframes sorted by:
+//  1. Bone
+//  2. Kind (Bone + Kind = Channel)
+//  3. Time
+//
+// This means the keyframes can be read linearly to pull an entire
+// channel's worth of keyframes in one go.
+//
+same_channel :: proc(a: Animation_Keyframe, b: Animation_Keyframe) -> bool {
+	//
+	// We will assume you are comparing keyframes from the same sequence,
+	// otherwise the result may be incorrect.
+	//
+	return a.bone == b.bone && a.kind == b.kind
+}
+next_channel :: proc(it: ^Animation_Sequence_Channel_Iterator) -> ([]Animation_Keyframe, bool) {
+	if it.at >= len(it.frames) do return nil, false
+	//
+	// If the keyframes were not exhausted previously, let's start at
+	// whatever index the iterator is currently at.
+	//
+	starts := it.at
+	for it.at < len(it.frames) && same_channel(it.frames[starts], it.frames[it.at]) {
+		it.at += 1
+	}
+
+	return it.frames[starts:it.at], true
+}
+//
+// Tells us where a particular bone is at a particular time in an
+// animation sequence.
+//
+sample_channel :: proc(
+	channel: []Animation_Keyframe,
+	sequence: Animation_Sequence,
+	time: f32, // pass any time, we'll handle looping in here.
+) -> [4]f32 {
+	c_kind := channel[0].kind // the same across an entire channel
+	s_time := sequence_time(sequence, time)
+
+	last := channel[len(channel) - 1]
+	prev: Animation_Keyframe
+	next: Animation_Keyframe
+	//
+	// There are essentially two cases to handle separately and the first
+	// one further depends on looping behaviour.
+	//
+	// 1. The normalised time requested falls on or after the last frame
+	//    specified for the channel.
+	//
+	//    A. If the sequence is looped, `next` is the first frame of the
+	//       channel (we wrap across back to the first frame).
+	//
+	//    B. If the sequence is clamped, `next` is the last frame of the
+	//       channel (we freeze at the final frame)
+	//
+	// 2. The normalised time sits strictly before the time of the last
+	//    frame specified for the channel.
+	//
+	//
+	if s_time >= f32(last.time) {
+		prev = last
+		next = channel[0] if sequence.loop else prev
+	} else {
+		for frame in channel {
+			if s_time >= f32(frame.time) {
+				prev = frame
+			}
+			if s_time < f32(frame.time) {
+				next = frame
+				break
+			}
+		}
+	}
+	//
+	// Now we have our "book-ends" let's establish the "gap" and figure
+	// out how to interpolate appropriately!
+	//
+	next_time := f32(next.time)
+	prev_time := f32(prev.time)
+	span := next_time - prev_time
+
+	if sequence.loop && span <= 0 {
+		//
+		// If this was a wrapped loop (s_time after last frame) then we
+		// have a negative value because next time is 0 and prev time is
+		// some larger value approaching sequence.time.
+		//
+		// By adding sequence.time back on we get the distance when
+		// wrapping.
+		//
+		span += f32(sequence.time)
+	}
+	//
+	// In order to work out what proportion of the interpolated pose
+	// should come from prev and next respectively, we look at the ratio
+	// of distance between prev and next where s_time sits.
+	//
+	ratio := (s_time - prev_time) / span if span > 0 else 0
+	//
+	// Time to interpolate (Let's BERRY BLENDER!)
+	//
+	a := ([4]f32)(prev.vals)
+	b := ([4]f32)(next.vals)
+
+	if c_kind == .Move {
+		//
+		// A "move" is a simple interpolation, the positions are shifted
+		// in a straight line through space from a to b.
+		//
+		return linalg.lerp(a, b, ratio)
+	}
+	//
+	// Any quaternion turn can be written as q or -q, doing a dot product
+	// between a and b can tell us which direction is the short way.
+	//
+	// dot(a, b) >= 0 means b is the short way
+	// dot(a, b) < 0 means -b is the short way i.e. we should invert b
+	//
+	if linalg.dot(a, b) < 0 do b = -b
+	//
+	// Imagine that we have some move we want to make along the surface
+	// of a sphere for example, lerping linearly to some fractional ratio
+	// will draw a straight line and leave the length of the vector less
+	// than 1.
+	//
+	// We want that axis but we want to stretch it all the way back to the
+	// surface of the sphere again so that the "bone is not compressed",
+	// something like that... linalg.normalize uses the euclidean norm to
+	// perform this stretch back to a length of 1.
+	//
+	return linalg.normalize(linalg.lerp(a, b, ratio))
+}
+//
+// When sampling the sequence we will accept a reusable area of memory for
+// poses so that we don't have to re-allocate and de-allocate on every
+// call.
+//
+sample_sequence :: proc(mesh: ^Mesh, index: int, time: f32, buf: []Bone_Pose) {
+	//
+	// We will reset every pose in the buffer to an empty quaternion turn
+	// and no move.
+	//
+	for &pose in buf {
+		pose = {
+			//
+			// QUATERNIONF32_IDENTITY: quaternion128 : Quaternionf32(1)
+			// {0, 0, 0, 1} is an empty turn
+			//
+			turn = linalg.QUATERNIONF32_IDENTITY,
+			move = {0, 0, 0},
+		}
+	}
+	//
+	//
+	//
+	sequence := mesh.anim_sequences[index]
+	channels := Animation_Sequence_Channel_Iterator {
+		frames = sequence_keyframes(mesh, index),
+	}
+
+	for channel in next_channel(&channels) {
+		c_kind := channel[0].kind
+		c_bone := channel[0].bone
+
+		value := sample_channel(channel, sequence, time)
+
+		switch c_kind {
+		case .Turn:
+			buf[c_bone].turn = quaternion(x = value.x, y = value.y, z = value.z, w = value.w)
+		case .Move:
+			buf[c_bone].move = value.xyz
+		}
+	}
 }

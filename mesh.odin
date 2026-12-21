@@ -2,6 +2,7 @@ package ustx
 
 import "base:runtime"
 import "core:math"
+import "core:math/linalg"
 import "core:strings"
 
 Mesh_Error :: enum {
@@ -14,6 +15,7 @@ Mesh_Error :: enum {
 	Unsupported_Vert_Count,
 	Unsupported_Face_Count,
 	Unsupported_Bone_Count,
+	Unsupported_Anim_Sequence_Count,
 	Invalid_Kind_Palette_Index,
 	Invalid_Tile_Reference,
 	Invalid_Skin_Title,
@@ -26,24 +28,29 @@ Mesh_Error :: enum {
 	Invalid_Bone_Title,
 	Invalid_Bone_Sequence,
 	Invalid_Bone_Position,
+	Invalid_Bone_Rotation_Mode,
 	Invalid_UV_Coordinate,
+	Invalid_Anim_Sequence_Title,
+	Invalid_Anim_Sequence,
+	Invalid_Anim_Keyframe,
 }
 
 Mesh :: struct {
-	variant: USTX_Variant,
+	variant:        USTX_Variant,
 	//
 	// By using a slice we avoid putting image data on the stack when
 	// creating a mesh.
 	//
-	tiles:   []UV_Tile,
-	kinds:   []UV_Tile_Kind,
-	skins:   []Mesh_Skin_Index,
-	tints:   [TINTS][3]u8,
-	surfs:   []Surface,
-	verts:   []Vertex,
-	faces:   []Triangle,
-	bones:   []Bone,
-	// prims: []Primitives
+	tiles:          []UV_Tile,
+	kinds:          []UV_Tile_Kind,
+	skins:          []Mesh_Skin_Index,
+	tints:          [TINTS][3]u8,
+	surfs:          []Surface,
+	verts:          []Vertex,
+	faces:          []Triangle,
+	bones:          []Bone,
+	anim_sequences: []Animation_Sequence,
+	anim_keyframes: []Animation_Keyframe,
 }
 //
 // Limitations for mesh variants, in order to be able to appropriately
@@ -90,6 +97,8 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 	if len(mesh.verts) < min(1, MESH_VARIANT_LIMITS[mesh.variant][0]) * 3 do return .Unsupported_Vert_Count
 	if len(mesh.bones) > MESH_MAX_BONES do return .Unsupported_Bone_Count
 	if len(mesh.bones) > 0 && mesh.variant != .Object do return .Unsupported_Bone_Count
+	if len(mesh.anim_sequences) > 0 && mesh.variant != .Object do return .Unsupported_Anim_Sequence_Count
+	if len(mesh.anim_sequences) > MESH_MAX_ANIM_SEQUENCES do return .Unsupported_Anim_Sequence_Count
 
 	for k, kind_idx in mesh.kinds {
 		if int(k) >= MESH_NUM_UV_TILE_KINDS do return .Unsupported_Tile_Kind
@@ -160,6 +169,7 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 		// multiple children.
 		//
 		if int(bone.parent) > i do return .Invalid_Bone_Sequence
+		if transmute(u8)bone.continuous > 1 do return .Invalid_Bone_Rotation_Mode
 
 		for pos in bone.head {
 			if math.is_nan(pos) do return .Invalid_Bone_Position
@@ -176,6 +186,106 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 		}
 	}
 
+	//
+	// The iterator is based on the sequence frame count so by checking
+	// the frames we actually validated we will know that what the header
+	// declared matches what the sequence declared, and that each
+	// sequence contained that many valid keyframes in practice.
+	//
+	frames_validated := 0
+
+	for &sequence, i in mesh.anim_sequences {
+		if !mesh_component_title_is_valid(&sequence.title) do return .Invalid_Anim_Sequence_Title
+		if sequence.time <= 0 do return .Invalid_Anim_Sequence
+		if math.is_nan(sequence.time) do return .Invalid_Anim_Sequence
+		if math.is_inf(sequence.time) do return .Invalid_Anim_Sequence
+		if transmute(u8)sequence.loop > 1 do return .Invalid_Anim_Sequence
+		if sequence.frame_count < 1 do return .Invalid_Anim_Sequence
+		if frames_validated + int(sequence.frame_count) > len(mesh.anim_keyframes) do return .Invalid_Anim_Keyframe
+
+		channels := Animation_Sequence_Channel_Iterator {
+			frames = sequence_keyframes(mesh, i),
+		}
+
+		for channel in next_channel(&channels) {
+			//
+			// We know from the iterator that bone and kind are the same
+			// across all frames in the channel.
+			//
+			first := channel[0]
+
+			if first.time != 0 do return .Invalid_Anim_Keyframe
+			if int(first.bone) > len(mesh.bones) do return .Invalid_Anim_Keyframe
+			if int(first.kind) >= len(Animation_Keyframe_Kind) do return .Invalid_Anim_Keyframe
+
+			for frame in channel {
+				if math.is_nan(frame.time) do return .Invalid_Anim_Keyframe
+				if math.is_inf(frame.time) do return .Invalid_Anim_Keyframe
+				if frame.time < 0 do return .Invalid_Anim_Keyframe
+				if frame.time > sequence.time do return .Invalid_Anim_Keyframe
+
+				switch frame.kind {
+				case .Turn:
+					//
+					// Euler's Rotation Theorem & Quaternions
+					// --------------------------------------------------
+					// Any combination of rotations around the axes x, y
+					// and z can also be considered as a single rotation
+					// around *one* diagonal axis.
+					//
+					// So, consider a point in space at x, y, z and draw
+					// a line to origin and you now have a single axis we
+					// can rotate around with one rotation.
+					//
+					// As with rotations around x, y & z, the rotation is
+					// like a circular arrow counter clockwise around that
+					// axis.
+					//
+					// You can think of this vector as pointing to any
+					// place in a sphere that sits around origin, with a
+					// radius of 1 (max length of vector).
+					//
+					// The length of the vector represents how far around
+					// this axis we are rotating up to one half turn.
+					//
+					// One half turn is 180deg (or 1π rad) for which
+					// linalg.length(xyz) is 1. Note that we said xyz,
+					// not xyzw.
+					//
+					// The sign of the remaining term w essentially tells
+					// us which side of deg(0) the xyz angle sits, thus
+					// allowing us to represent a full turn with a half
+					// turn angle and a sign.
+					//
+					// When you treat w as a fourth dimension, the abs
+					// distance from origin should equal 1, i.e. the
+					// abs value of w is in relation to xyz, and the sign
+					// tells us (in the context of multiple quaternions
+					// across keyframes) which direction to travel as we
+					// blend.
+					//
+					quaternion_magnitude := linalg.length(frame.vals)
+					if math.is_nan(quaternion_magnitude) do return .Invalid_Anim_Keyframe
+					if abs(quaternion_magnitude - 1) > MESH_QUATERNION_TOLERANCE do return .Invalid_Anim_Keyframe
+				case .Move:
+					//
+					// Odin has default accessors for small arrays
+					// for specifically position and colorspaces,
+					// e.g. [4]f32le -> x,y,z,w
+					//
+					for pos in frame.vals.xyz {
+						if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Anim_Keyframe
+					}
+					if frame.vals.w != 0 do return .Invalid_Anim_Keyframe
+				}
+
+				frames_validated += 1
+			}
+		}
+	}
+
+	if frames_validated != len(mesh.anim_keyframes) do return .Invalid_Anim_Keyframe
+
 	return nil
 }
 
@@ -188,6 +298,8 @@ mesh_allocate :: proc(
 	verts_count: u16le,
 	faces_count: u16le,
 	bones_count: u8,
+	anim_sequences_count: u8,
+	anim_keyframes_count: u16le,
 	allocator := context.allocator,
 ) -> (
 	mesh: Mesh,
@@ -214,6 +326,8 @@ mesh_allocate :: proc(
 	mesh.verts = make([]Vertex, verts_count, allocator) or_return
 	mesh.faces = make([]Triangle, faces_count, allocator) or_return
 	mesh.bones = make([]Bone, bones_count, allocator) or_return
+	mesh.anim_sequences = make([]Animation_Sequence, anim_sequences_count, allocator) or_return
+	mesh.anim_keyframes = make([]Animation_Keyframe, anim_keyframes_count, allocator) or_return
 
 	return mesh, nil
 }
@@ -226,6 +340,8 @@ mesh_destroy :: proc(mesh: ^Mesh, allocator := context.allocator) {
 	delete(mesh.verts, allocator)
 	delete(mesh.faces, allocator)
 	delete(mesh.bones, allocator)
+	delete(mesh.anim_sequences, allocator)
+	delete(mesh.anim_keyframes, allocator)
 }
 
 mesh_skin_uv_tile_of_kind :: proc(mesh: ^Mesh, skin_idx: int, kind: UV_Tile_Kind) -> ^UV_Tile {

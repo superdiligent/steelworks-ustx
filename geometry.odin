@@ -59,7 +59,3 @@ Triangle :: struct #packed {
 	uvs:     [3][2]u8,
 	surface: u8, // 0 = no surface, N = surfs[N - 1]
 }
-
-Primitive :: struct {
-	// A distinct sub-mesh
-}

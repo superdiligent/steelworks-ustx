@@ -4,14 +4,16 @@ import "core:slice"
 
 USTX_VERSION :: 1
 USTX_Header :: struct #packed {
-	version:     u16le,
-	variant:     u8, // kind of ustx file: Object, Environment, Material
-	tiles_count: u8,
-	skins_count: u8,
-	surfs_count: u8,
-	verts_count: u16le,
-	faces_count: u16le,
-	bones_count: u8,
+	version:              u16le,
+	variant:              u8, // kind of ustx file: Object, Environment, Material
+	tiles_count:          u8,
+	skins_count:          u8,
+	surfs_count:          u8,
+	verts_count:          u16le,
+	faces_count:          u16le,
+	bones_count:          u8,
+	anim_sequences_count: u8,
+	anim_keyframes_count: u16le,
 }
 USTX_Section_Name :: [5]u8
 USTX_Section_Header :: struct #packed {
@@ -33,7 +35,8 @@ Section_Index :: enum u8 {
 	VERTS,
 	FACES,
 	BONES,
-	// ANIMS, // TBD
+	ASEQS,
+	AKEYS,
 }
 @(rodata)
 SECTION_NAMES := [Section_Index]USTX_Section_Name {
@@ -45,7 +48,8 @@ SECTION_NAMES := [Section_Index]USTX_Section_Name {
 	.VERTS = "VERTS",
 	.FACES = "FACES",
 	.BONES = "BONES",
-	// .ANIMS = "ANIMS", // TBD
+	.ASEQS = "ASEQS",
+	.AKEYS = "AKEYS",
 }
 
 @(private)
@@ -77,6 +81,8 @@ ustx_chunk_to_mesh :: proc(
 		header.verts_count,
 		header.faces_count,
 		header.bones_count,
+		header.anim_sequences_count,
+		header.anim_keyframes_count,
 		allocator,
 	) or_return
 	rest := chunk[size_of(USTX_Header):]
@@ -106,8 +112,10 @@ ustx_chunk_to_mesh :: proc(
 			target = slice.to_bytes(mesh.faces)
 		case .BONES:
 			target = slice.to_bytes(mesh.bones)
-		// case .ANIMS:
-		// TODO
+		case .ASEQS:
+			target = slice.to_bytes(mesh.anim_sequences)
+		case .AKEYS:
+			target = slice.to_bytes(mesh.anim_keyframes)
 		}
 
 		if len(content) != len(target) do return mesh, .Invalid_Section
@@ -137,6 +145,8 @@ mesh_to_ustx_chunk :: proc(
 		verts_count = u16le(len(mesh.verts)),
 		faces_count = u16le(len(mesh.faces)),
 		bones_count = u8(len(mesh.bones)),
+		anim_sequences_count = u8(len(mesh.anim_sequences)),
+		anim_keyframes_count = u16le(len(mesh.anim_keyframes)),
 	}
 
 	kinds := slice.to_bytes(mesh.kinds)
@@ -145,12 +155,16 @@ mesh_to_ustx_chunk :: proc(
 	verts := slice.to_bytes(mesh.verts)
 	faces := slice.to_bytes(mesh.faces)
 	bones := slice.to_bytes(mesh.bones)
+	aseqs := slice.to_bytes(mesh.anim_sequences)
+	akeys := slice.to_bytes(mesh.anim_keyframes)
 	kinds_section_size := size_of(USTX_Section_Header) + len(kinds)
 	skins_section_size := size_of(USTX_Section_Header) + len(skins)
 	surfs_section_size := size_of(USTX_Section_Header) + len(surfs)
 	verts_section_size := size_of(USTX_Section_Header) + len(verts)
 	faces_section_size := size_of(USTX_Section_Header) + len(faces)
 	bones_section_size := size_of(USTX_Section_Header) + len(bones)
+	aseqs_section_size := size_of(USTX_Section_Header) + len(aseqs)
+	akeys_section_size := size_of(USTX_Section_Header) + len(akeys)
 	total_size :=
 		size_of(USTX_Header) +
 		kinds_section_size +
@@ -158,7 +172,9 @@ mesh_to_ustx_chunk :: proc(
 		surfs_section_size +
 		verts_section_size +
 		faces_section_size +
-		bones_section_size
+		bones_section_size +
+		aseqs_section_size +
+		akeys_section_size
 
 	out := make([dynamic]byte, 0, total_size, allocator) or_return
 
@@ -169,6 +185,8 @@ mesh_to_ustx_chunk :: proc(
 	append_ustx_section(&out, .VERTS, verts)
 	append_ustx_section(&out, .FACES, faces)
 	append_ustx_section(&out, .BONES, bones)
+	append_ustx_section(&out, .ASEQS, aseqs)
+	append_ustx_section(&out, .AKEYS, akeys)
 
 	return out[:], nil
 }
