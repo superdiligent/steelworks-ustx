@@ -69,6 +69,7 @@ Surface :: struct #packed {
 	t_axis:   Position3D,
 	s_offset: f32le,
 	t_offset: f32le,
+	material: u8,
 }
 SURFACE_MIN_TEXELS_PER_METER :: 8
 SURFACE_MAX_TEXELS_PER_METER :: 256
@@ -112,3 +113,60 @@ Mesh_Skin_Index :: struct {
 MESH_NUM_UV_TILE_KINDS :: len(UV_Tile_Kind)
 MESH_MIN_UV_TILES :: len(UV_Tile_Kind)
 MESH_MAX_UV_TILES :: PNG_MAX_TILES_HORIZONTAL * PNG_MAX_TILES_VERTICAL
+
+mesh_tint_at_texel :: proc(mesh: ^Mesh, skin_idx: int, x: int, y: int) -> int {
+	index := int(mesh_skin_uv_tile_of_kind(mesh, skin_idx, .Diffuse)[y][x])
+
+	return index - TINTS_FIRST
+}
+//
+// Barycentric Coordinates
+// --------------------------------------------------
+// These are weights which tell us "where on a triangle" something
+// happened, e.g. a ray was cast, or a collision took place.
+//
+// Imagine a triangle with corners { A, B, C }:
+// * { 1, 0, 0 } describes exactly the corner A
+// * { 0, 0, 1 } describes exactly the corner C
+// * { 0.5, 0.5, 0} describes a position halfway on the edge between A & B
+// * { 0.333, 0.333, 0.333 } describes the center of the triangle
+//
+// The values must always add up to 1.
+//
+// Since the UV map also has 3 corners this can be easily used to look up
+// which texel of a skin is rendered at a particular coordinate of a
+// triangle face.
+//
+mesh_tint_on_face :: proc(
+	mesh: ^Mesh,
+	skin_idx: int,
+	face: Triangle,
+	barycentric_coordinates: [3]f32,
+) -> (
+	tint: int,
+	ok: bool,
+) {
+	//
+	// If this face uses a surface texture, we will exit early.
+	//
+	if face.surface != 0 do return 0, false
+
+	uv: [2]f32
+
+	for corner, i in face.uvs {
+		//
+		// This is equivalent to what the GPU does en masse in order to
+		// render the texture across a triangle.
+		//
+		uv += [2]f32{f32(corner.x), f32(corner.y)} * barycentric_coordinates[i]
+	}
+	//
+	// UVs run *between* texels as 0..192 (193 lines between 192 texels),
+	// which means "index" 0 belongs to the 0th texel and 192 belongs to
+	// the last texel, hence the floor & clamp.
+	//
+	x := clamp(int(math.floor(uv.x)), 0, UV_TILE_SIZE - 1)
+	y := clamp(int(math.floor(uv.y)), 0, UV_TILE_SIZE - 1)
+
+	return mesh_tint_at_texel(mesh, skin_idx, x, y), true
+}

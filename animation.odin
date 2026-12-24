@@ -159,13 +159,13 @@ Animation_Keyframe :: struct #packed {
 
 sequence_keyframes :: proc(mesh: ^Mesh, index: int) -> []Animation_Keyframe {
 	starts := 0
-	length := mesh.anim_sequences[index].frame_count
+	length := mesh.anim_seqs[index].frame_count
 
-	for seq in mesh.anim_sequences[:index] {
+	for seq in mesh.anim_seqs[:index] {
 		starts += int(seq.frame_count)
 	}
 
-	return mesh.anim_keyframes[starts:][:length]
+	return mesh.anim_keys[starts:][:length]
 }
 sequence_time :: proc(sequence: Animation_Sequence, time: f32) -> f32 {
 	duration := f32(sequence.time)
@@ -183,9 +183,9 @@ Animation_Sequence_Channel_Iterator :: struct {
 }
 //
 // Each Animation_Sequence is laid out with its keyframes sorted by:
-//  1. Bone
-//  2. Kind (Bone + Kind = Channel)
-//  3. Time
+// 1. Bone
+// 2. Kind (Bone + Kind = Channel)
+// 3. Time
 //
 // This means the keyframes can be read linearly to pull an entire
 // channel's worth of keyframes in one go.
@@ -338,7 +338,7 @@ sample_sequence :: proc(mesh: ^Mesh, index: int, time: f32, buf: []Bone_Pose) {
 	//
 	//
 	//
-	sequence := mesh.anim_sequences[index]
+	sequence := mesh.anim_seqs[index]
 	channels := Animation_Sequence_Channel_Iterator {
 		frames = sequence_keyframes(mesh, index),
 	}
@@ -356,4 +356,46 @@ sample_sequence :: proc(mesh: ^Mesh, index: int, time: f32, buf: []Bone_Pose) {
 			buf[c_bone].move = value.xyz
 		}
 	}
+}
+
+Animation_Event :: struct #packed {
+	title:    Mesh_Component_Title,
+	sequence: u8,
+	time:     f32le,
+}
+
+sequence_events :: proc(mesh: ^Mesh, index: int) -> []Animation_Event {
+	first := 0
+	//
+	// Animation events are laid out in the order of the sequences.
+	//
+	for first < len(mesh.anim_evts) && int(mesh.anim_evts[first].sequence) < index {
+		first += 1
+	}
+
+	until := first
+	for until < len(mesh.anim_evts) && int(mesh.anim_evts[until].sequence) == index {
+		until += 1
+	}
+
+	return mesh.anim_evts[first:until]
+}
+
+event_count_between :: proc(
+	sequence: Animation_Sequence,
+	event: Animation_Event,
+	from: f32,
+	to: f32,
+) -> int {
+	time := f32(event.time)
+	duration := f32(sequence.time)
+
+	if !sequence.loop {
+		return 1 if from <= time && time < to else 0
+	}
+
+	num_to := math.ceil((to - time) / duration)
+	num_from := math.ceil((from - time) / duration)
+
+	return int(num_to - num_from)
 }
