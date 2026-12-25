@@ -77,8 +77,7 @@ mesh_to_plte_chunk :: proc(mesh: ^Mesh) -> [size_of(RGB)]byte {
 	// Make a copy of the engine palette and then overwrite the mesh tint
 	// area of that array with the data from the mesh.
 	//
-	plte := engine_palette.rgb
-	copy(plte[TINTS_FIRST:], mesh.tints[:])
+	plte := mesh_palette(mesh)
 	//
 	// We'll return the plain bytes with transmute which is like a "cast"
 	// that doesn't change any of the data.

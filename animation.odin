@@ -19,7 +19,9 @@ Bone :: struct #packed {
 	// turn your upper arm all the way around).
 	//
 	// For a revolute joint we will keep the joint "on the rest pose
-	// side" when blending animations.
+	// side" when blending animations that sit on opposite sides of
+	// the axis we are turning around (the short turn would go through an
+	// unnatural position).
 	//
 	continuous: b8,
 }
@@ -138,6 +140,79 @@ place_vertex :: proc(bones: []Bone, placements: []Bone_Placement, vert: Vertex) 
 	return linalg.lerp(a, b, f32(vert.binding.blend) / 255)
 }
 
+mix_turns :: proc(a: [4]f32, b: [4]f32, ratio: f32, short_way: bool) -> [4]f32 {
+	//
+	// Shadow these names with local variables so we can mutate them
+	// safely.
+	//
+	a, b := a, b
+
+	if short_way {
+		//
+		// Any quaternion turn can be written as q or -q, doing a dot product
+		// between a and b can tell us which direction is the short way.
+		//
+		// dot(a, b) >= 0 means b is the short way
+		// dot(a, b) < 0 means -b is the short way i.e. we should invert b
+		//
+		if linalg.dot(a, b) < 0 do b = -b
+	} else {
+		//
+		// Any turn with w below 0 can also be written as the negation,
+		// i.e. -w to +w.
+		//
+		// By describing every turn as +w we keep all turns at most 180°
+		// away from the rest pose at w = 1. If both turns are written
+		// this way, the blended version will stay on the side (sign) of
+		// the rest pose.
+		//
+		// When traveling from 170° to -170° we should go through 0° the
+		// long way rather than through 180°.
+		//
+		if a.w < 0 do a = -a
+		if b.w < 0 do b = -b
+	}
+	//
+	// Imagine that we have some move we want to make along the surface
+	// of a sphere for example, lerping linearly to some fractional ratio
+	// will draw a straight line and leave the length of the vector less
+	// than 1.
+	//
+	// We want that axis but we want to stretch it all the way back to the
+	// surface of the sphere again so that the "bone is not compressed",
+	// something like that... linalg.normalize uses the euclidean norm to
+	// perform this stretch back to a length of 1.
+	//
+	return linalg.normalize(linalg.lerp(a, b, ratio))
+}
+
+blend_poses :: proc(bones: []Bone, a: []Bone_Pose, b: []Bone_Pose, ratio: f32, buf: []Bone_Pose) {
+	share := clamp(ratio, 0, 1)
+
+	for i in 0 ..< len(buf) {
+		//
+		// []Bone_Pose at [0] is the mesh as a whole, so for a []Bone
+		// lookup we will offset by -1.
+		//
+		// Let's take the short way for the whole mesh (e.g. a large fan
+		// or carousel turning as a whole, or animate a mesh which has no
+		// actual bones) i.e. i == 0 and then after that when looking at
+		// individual bones, we must consider if the bone joint has
+		// continuous or revolute range of movement.
+		//
+		// A continuous joint can always take the short way. A revolute
+		// joint should move through the rest pose.
+		//
+		short_way := i == 0 || bool(bones[i - 1].continuous)
+
+		turn := mix_turns(transmute([4]f32)a[i].turn, transmute([4]f32)b[i].turn, share, short_way)
+
+		buf[i] = {
+			turn = transmute(quaternion128)turn,
+			move = linalg.lerp(a[i].move, b[i].move, share),
+		}
+	}
+}
 
 Animation_Sequence :: struct #packed {
 	title:       Mesh_Component_Title,
@@ -294,26 +369,8 @@ sample_channel :: proc(
 		//
 		return linalg.lerp(a, b, ratio)
 	}
-	//
-	// Any quaternion turn can be written as q or -q, doing a dot product
-	// between a and b can tell us which direction is the short way.
-	//
-	// dot(a, b) >= 0 means b is the short way
-	// dot(a, b) < 0 means -b is the short way i.e. we should invert b
-	//
-	if linalg.dot(a, b) < 0 do b = -b
-	//
-	// Imagine that we have some move we want to make along the surface
-	// of a sphere for example, lerping linearly to some fractional ratio
-	// will draw a straight line and leave the length of the vector less
-	// than 1.
-	//
-	// We want that axis but we want to stretch it all the way back to the
-	// surface of the sphere again so that the "bone is not compressed",
-	// something like that... linalg.normalize uses the euclidean norm to
-	// perform this stretch back to a length of 1.
-	//
-	return linalg.normalize(linalg.lerp(a, b, ratio))
+
+	return mix_turns(a, b, ratio, short_way = true)
 }
 //
 // When sampling the sequence we will accept a reusable area of memory for

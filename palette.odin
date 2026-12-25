@@ -100,3 +100,11 @@ build_engine_palette :: proc "contextless" () {
 		engine_palette.rgb[palette_idx] = {color, color, color}
 	}
 }
+
+mesh_palette :: proc(mesh: ^Mesh) -> RGB {
+	palette := engine_palette.rgb
+
+	copy(palette[TINTS_FIRST:], mesh.tints[:])
+
+	return palette
+}

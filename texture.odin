@@ -170,3 +170,88 @@ mesh_tint_on_face :: proc(
 
 	return mesh_tint_at_texel(mesh, skin_idx, x, y), true
 }
+
+mesh_tile_to_rgba :: proc(mesh: ^Mesh, tile_idx: int, buf: [][4]u8) {
+	//
+	// We will return RGBA because in most instances by the time we hand
+	// it over to GPU code (WebGPU, Vulkan, ...) we will have to use a
+	// 4-channel format anyway (or it will pad it itself).
+	//
+	palette := mesh_palette(mesh)
+
+	for row, y in mesh.tiles[tile_idx] {
+		for index, x in row {
+			rgb := palette[index]
+			buf[y * UV_TILE_SIZE + x] = {rgb.r, rgb.g, rgb.b, 255}
+		}
+	}
+}
+
+mesh_skin_tile_to_rgba :: proc(mesh: ^Mesh, skin_idx: int, kind: UV_Tile_Kind, buf: [][4]u8) {
+	mesh_tile_to_rgba(mesh, int(mesh.skins[skin_idx].tiles[kind]), buf)
+}
+//
+// Don't wrap the result of this proc, the graphics card will manage the
+// repeating of the texture when fed the un-wrapped positions.
+//
+// The positions passed here should be the positions at rest so that the
+// material texture doesn't slide over the mesh as it moves.
+//
+surface_texel :: proc(surf: Surface, position: [3]f32) -> [2]f32 {
+	//
+	// A surface material is laid out along two axis s & t, in order to
+	// map a point in space to a texel we scale through dot product (and
+	// apply the offset of the surface).
+	//
+	s := linalg.dot(position, ([3]f32)(surf.s_axis)) + f32(surf.s_offset)
+	t := linalg.dot(position, ([3]f32)(surf.t_axis)) + f32(surf.t_offset)
+	//
+	// We return the position of the texel in the material for the
+	// position on the surface.
+	//
+	return {s, t}
+}
+
+mesh_face_surface_texels :: proc(mesh: ^Mesh, face: Triangle) -> (texels: [3][2]f32, ok: bool) {
+	//
+	// The GPU will want to know the texel positions that sit at the
+	// three vertices in the triangle.
+	//
+	surf := mesh_face_surface(mesh, face)
+
+	if surf == nil do return {}, false
+
+	for vert_idx, i in face.verts {
+		texels[i] = surface_texel(surf^, ([3]f32)(mesh.verts[vert_idx].position))
+	}
+
+	return texels, true
+}
+
+mesh_tint_on_surface_face :: proc(
+	mesh: ^Mesh,
+	face: Triangle,
+	barycentric_coordinates: [3]f32,
+	material: ^Mesh,
+	material_skin_idx: int,
+) -> (
+	tint: int,
+	ok: bool,
+) {
+	//
+	// Which tint of the material file is at any point of a given face
+	// with a surface material?
+	//
+	texels := mesh_face_surface_texels(mesh, face) or_return
+
+	st: [2]f32
+	for texel, i in texels do st += texel * barycentric_coordinates[i]
+	//
+	// We wrap the calculated position around the tile so that the
+	// material repeast across the surface.
+	//
+	x := int(math.floor(st.x)) %% UV_TILE_SIZE
+	y := int(math.floor(st.y)) %% UV_TILE_SIZE
+
+	return mesh_tint_at_texel(material, material_skin_idx, x, y), true
+}
