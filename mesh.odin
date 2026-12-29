@@ -29,11 +29,11 @@ Mesh_Error :: enum {
 	Invalid_Bone_Title,
 	Invalid_Bone_Sequence,
 	Invalid_Bone_Position,
-	Invalid_Bone_Rotation_Mode,
+	Invalid_Bone_Turn_Mode,
 	Invalid_Sock_Title,
 	Invalid_Sock_Bone,
 	Invalid_Sock_Position,
-	Invalid_Sock_Rotation,
+	Invalid_Sock_Turn,
 	Invalid_UV_Coordinate,
 	Invalid_Anim_Sequence_Title,
 	Invalid_Anim_Sequence,
@@ -51,8 +51,8 @@ Mesh :: struct {
 	//
 	tiles:     []UV_Tile,
 	kinds:     []UV_Tile_Kind,
-	skins:     []Mesh_Skin_Index,
-	tints:     [TINTS][3]u8,
+	skins:     []Skin,
+	tints:     [TINTS_COUNT][3]u8,
 	surfs:     []Surface,
 	verts:     []Vertex,
 	faces:     []Triangle,
@@ -112,16 +112,16 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 	if len(mesh.anim_seqs) > 0 && mesh.variant != .Object do return .Unsupported_Anim_Sequence_Count
 	if len(mesh.anim_seqs) > MESH_MAX_ANIM_SEQUENCES do return .Unsupported_Anim_Sequence_Count
 
-	for k, kind_idx in mesh.kinds {
-		if int(k) >= MESH_NUM_UV_TILE_KINDS do return .Unsupported_Tile_Kind
+	for kind, tile_idx in mesh.kinds {
+		if int(kind) >= MESH_NUM_UV_TILE_KINDS do return .Unsupported_Tile_Kind
 
-		plte_min_idx := UV_TILE_KIND_PALETTE_INDICES[k][0]
-		plte_max_idx := UV_TILE_KIND_PALETTE_INDICES[k][1]
+		plte_min_idx := UV_TILE_KIND_PALETTE_INDICES[kind][0]
+		plte_max_idx := UV_TILE_KIND_PALETTE_INDICES[kind][1]
 
-		for &row in mesh.tiles[kind_idx] {
-			for px in row {
-				if int(px) < plte_min_idx do return .Invalid_Kind_Palette_Index
-				if int(px) >= plte_max_idx do return .Invalid_Kind_Palette_Index
+		for &row in mesh.tiles[tile_idx] {
+			for plte_idx in row {
+				if int(plte_idx) < plte_min_idx do return .Invalid_Kind_Palette_Index
+				if int(plte_idx) >= plte_max_idx do return .Invalid_Kind_Palette_Index
 			}
 		}
 	}
@@ -144,7 +144,7 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 		for pos in vert.position {
 			if math.is_nan(pos) do return .Invalid_Vert_Position
 			if math.is_inf(pos) do return .Invalid_Vert_Position
-			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Vert_Position
+			if abs(pos) > MESH_MAX_EXTENT do return .Invalid_Vert_Position
 		}
 
 		for bone in vert.binding.bones {
@@ -160,8 +160,8 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 	}
 
 	for face in mesh.faces {
-		for vert_idx, i in face.verts {
-			if face.verts[i] == face.verts[(i + 1) % 3] do return .Invalid_Face
+		for vert_idx, corner_idx in face.verts {
+			if vert_idx == face.verts[(corner_idx + 1) % 3] do return .Invalid_Face
 			if int(vert_idx) >= len(mesh.verts) do return .Invalid_Face_Reference
 		}
 		for uv in face.uvs {
@@ -173,32 +173,32 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 		if int(face.surface) > len(mesh.surfs) do return .Invalid_Surf_Reference
 	}
 
-	for &bone, i in mesh.bones {
+	for &bone, bone_idx in mesh.bones {
 		if !mesh_component_title_is_valid(&bone.title) do return .Invalid_Bone_Title
 		//
 		// Must be laid out in order (parent -> child) but relationship
 		// is defined in the inverse so that we can have one parent,
 		// multiple children.
 		//
-		if int(bone.parent) > i do return .Invalid_Bone_Sequence
-		if transmute(u8)bone.continuous > 1 do return .Invalid_Bone_Rotation_Mode
+		if int(bone.parent) > bone_idx do return .Invalid_Bone_Sequence
+		if transmute(u8)bone.continuous > 1 do return .Invalid_Bone_Turn_Mode
 
 		for pos in bone.head {
 			if math.is_nan(pos) do return .Invalid_Bone_Position
 			if math.is_inf(pos) do return .Invalid_Bone_Position
-			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Bone_Position
+			if abs(pos) > MESH_MAX_EXTENT do return .Invalid_Bone_Position
 		}
 		for pos in bone.tail {
 			if math.is_nan(pos) do return .Invalid_Bone_Position
 			if math.is_inf(pos) do return .Invalid_Bone_Position
-			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Bone_Position
+			if abs(pos) > MESH_MAX_EXTENT do return .Invalid_Bone_Position
 		}
-		for &earlier in mesh.bones[:i] {
+		for &earlier in mesh.bones[:bone_idx] {
 			if earlier.title == bone.title do return .Invalid_Bone_Title
 		}
 	}
 
-	for &socket, i in mesh.socks {
+	for &socket, sock_idx in mesh.socks {
 		if !mesh_component_title_is_valid(&socket.title) do return .Invalid_Sock_Title
 
 		if int(socket.bone) > len(mesh.bones) do return .Invalid_Sock_Bone
@@ -206,14 +206,14 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 		for pos in socket.position {
 			if math.is_nan(pos) do return .Invalid_Sock_Position
 			if math.is_inf(pos) do return .Invalid_Sock_Position
-			if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Sock_Position
+			if abs(pos) > MESH_MAX_EXTENT do return .Invalid_Sock_Position
 		}
 
 		quaternion_magnitude := linalg.length(socket.turn)
-		if math.is_nan(quaternion_magnitude) do return .Invalid_Sock_Rotation
-		if abs(quaternion_magnitude - 1) > MESH_QUATERNION_TOLERANCE do return .Invalid_Sock_Rotation
+		if math.is_nan(quaternion_magnitude) do return .Invalid_Sock_Turn
+		if abs(quaternion_magnitude - 1) > MESH_QUATERNION_TOLERANCE do return .Invalid_Sock_Turn
 
-		for &earlier in mesh.socks[:i] {
+		for &earlier in mesh.socks[:sock_idx] {
 			if earlier.title == socket.title do return .Invalid_Sock_Title
 		}
 	}
@@ -226,17 +226,17 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 	//
 	frames_validated := 0
 
-	for &sequence, i in mesh.anim_seqs {
+	for &sequence, sequence_idx in mesh.anim_seqs {
 		if !mesh_component_title_is_valid(&sequence.title) do return .Invalid_Anim_Sequence_Title
-		if sequence.time <= 0 do return .Invalid_Anim_Sequence
-		if math.is_nan(sequence.time) do return .Invalid_Anim_Sequence
-		if math.is_inf(sequence.time) do return .Invalid_Anim_Sequence
+		if sequence.duration <= 0 do return .Invalid_Anim_Sequence
+		if math.is_nan(sequence.duration) do return .Invalid_Anim_Sequence
+		if math.is_inf(sequence.duration) do return .Invalid_Anim_Sequence
 		if transmute(u8)sequence.loop > 1 do return .Invalid_Anim_Sequence
-		if sequence.frame_count < 1 do return .Invalid_Anim_Sequence
-		if frames_validated + int(sequence.frame_count) > len(mesh.anim_keys) do return .Invalid_Anim_Keyframe
+		if sequence.keyframe_count < 1 do return .Invalid_Anim_Sequence
+		if frames_validated + int(sequence.keyframe_count) > len(mesh.anim_keys) do return .Invalid_Anim_Keyframe
 
 		channels := Animation_Sequence_Channel_Iterator {
-			frames = sequence_keyframes(mesh, i),
+			frames = sequence_keyframes(mesh, sequence_idx),
 		}
 
 		for channel in next_channel(&channels) {
@@ -254,7 +254,7 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 				if math.is_nan(frame.time) do return .Invalid_Anim_Keyframe
 				if math.is_inf(frame.time) do return .Invalid_Anim_Keyframe
 				if frame.time < 0 do return .Invalid_Anim_Keyframe
-				if frame.time > sequence.time do return .Invalid_Anim_Keyframe
+				if frame.time > sequence.duration do return .Invalid_Anim_Keyframe
 
 				switch frame.kind {
 				case .Turn:
@@ -303,10 +303,10 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 					//
 					// Odin has default accessors for small arrays
 					// for specifically position and colorspaces,
-					// e.g. [4]f32le -> x,y,z,w
+					// e.g. [4]f32 -> x,y,z,w
 					//
 					for pos in frame.vals.xyz {
-						if abs(f32(pos)) > MESH_MAX_EXTENT do return .Invalid_Anim_Keyframe
+						if abs(pos) > MESH_MAX_EXTENT do return .Invalid_Anim_Keyframe
 					}
 					if frame.vals.w != 0 do return .Invalid_Anim_Keyframe
 				}
@@ -318,7 +318,7 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 
 	if frames_validated != len(mesh.anim_keys) do return .Invalid_Anim_Keyframe
 
-	for &event, i in mesh.anim_evts {
+	for &event, event_idx in mesh.anim_evts {
 		if !mesh_component_title_is_valid(&event.title) do return .Invalid_Anim_Event_Title
 		if int(event.sequence) >= len(mesh.anim_seqs) do return .Invalid_Anim_Sequence_Reference
 
@@ -326,11 +326,11 @@ mesh_validate :: proc(mesh: ^Mesh) -> Mesh_Error {
 
 		if math.is_nan(event.time) do return .Invalid_Anim_Event
 		if event.time < 0 do return .Invalid_Anim_Event
-		if event.time > sequence.time do return .Invalid_Anim_Event
-		if sequence.loop && event.time == sequence.time do return .Invalid_Anim_Event
+		if event.time > sequence.duration do return .Invalid_Anim_Event
+		if sequence.loop && event.time == sequence.duration do return .Invalid_Anim_Event
 
-		if i > 0 {
-			previous := mesh.anim_evts[i - 1]
+		if event_idx > 0 {
+			previous := mesh.anim_evts[event_idx - 1]
 			//
 			// We do not require uniqueness in event titles because a
 			// walk loop would contain two footstep events.
@@ -349,13 +349,13 @@ mesh_allocate :: proc(
 	tiles_count: u8,
 	skins_count: u8,
 	surfs_count: u8,
-	verts_count: u16le,
-	faces_count: u16le,
+	verts_count: u16,
+	faces_count: u16,
 	bones_count: u8,
 	socks_count: u8,
 	anim_seqs_count: u8,
-	anim_keys_count: u16le,
-	anim_evts_count: u16le,
+	anim_keys_count: u16,
+	anim_evts_count: u16,
 	allocator := context.allocator,
 ) -> (
 	mesh: Mesh,
@@ -377,7 +377,7 @@ mesh_allocate :: proc(
 	}
 	mesh.tiles = make([]UV_Tile, tiles_count, allocator) or_return
 	mesh.kinds = make([]UV_Tile_Kind, tiles_count, allocator) or_return
-	mesh.skins = make([]Mesh_Skin_Index, skins_count, allocator) or_return
+	mesh.skins = make([]Skin, skins_count, allocator) or_return
 	mesh.surfs = make([]Surface, surfs_count, allocator) or_return
 	mesh.verts = make([]Vertex, verts_count, allocator) or_return
 	mesh.faces = make([]Triangle, faces_count, allocator) or_return

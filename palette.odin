@@ -11,9 +11,9 @@ COLORSPACE_SIZE :: 1 << COLORSPACE_BITS // 256
 //
 // 208 values
 //
-Normals :: [COLORSPACE_SIZE][3]f32
+Normals :: [COLORSPACE_SIZE]Normal3D
 NORMALS_FIRST :: 0
-NORMALS :: COLORSPACE_SIZE - 48
+NORMALS_COUNT :: COLORSPACE_SIZE - 48
 
 // Sparse u8 array type where we will store greyscale values, indexes
 // the way they will be referenced in our PNGs for occlusion, reflection,
@@ -22,18 +22,18 @@ NORMALS :: COLORSPACE_SIZE - 48
 // 32 values
 //
 Greys :: [COLORSPACE_SIZE]u8
-GREYS_FIRST :: NORMALS
-GREYS :: 32
+GREYS_FIRST :: NORMALS_COUNT
+GREYS_COUNT :: 32
 
 //
 //
 //
-TINTS_FIRST :: NORMALS + GREYS
-TINTS :: 16
+TINTS_FIRST :: NORMALS_COUNT + GREYS_COUNT
+TINTS_COUNT :: 16
 
 // The type for an output palette to PLTE
 //
-RGB :: [COLORSPACE_SIZE][3]u8
+Palette :: [COLORSPACE_SIZE][3]u8
 
 // Golden angle
 // ~2.4 rad, a magical number to help us avoid converging on columns
@@ -42,7 +42,7 @@ GOLDEN_ANGLE :: 2.39996323
 
 
 Engine_Palette :: struct {
-	rgb: RGB,
+	rgb: Palette,
 	nml: Normals,
 	gsl: Greys,
 }
@@ -58,7 +58,7 @@ build_engine_palette :: proc "contextless" () {
 	// Each point is a direction in 3d space, and becomes a normal in our
 	// palette. So a normal, is just a point in space (x, y, z).
 	//
-	for i in 0 ..< NORMALS {
+	for normal_idx in 0 ..< NORMALS_COUNT {
 		// We need to generate some optimially useful set of points in space
 		// such that we have good coverage in different directions.
 		//
@@ -66,7 +66,7 @@ build_engine_palette :: proc "contextless" () {
 		// sphere in a spiral pattern gradually from top to bottom, we end
 		// up with even density between points (a "fair" distribution).
 		//
-		z := 1 - f32(i) / NORMALS
+		z := 1 - f32(normal_idx) / NORMALS_COUNT
 		//
 		// Now take the *sphere* and take a slice of it horizontally and
 		// you get a circle which is small near the poles and wide in the
@@ -78,30 +78,30 @@ build_engine_palette :: proc "contextless" () {
 		// want to aviod it becoming evenly spaced columns, so we use a
 		// neat magical number to decide the distancing.
 		//
-		phi := f32(i) * GOLDEN_ANGLE
+		phi := f32(normal_idx) * GOLDEN_ANGLE
 		//
 		// We step along a circle using phi distance in radians and cos/sin,
 		// and then we use our z for the vertical (height) placement.
 		//
-		n := [3]f32{r * math.cos(phi), r * math.sin(phi), z}
+		n := Normal3D{r * math.cos(phi), r * math.sin(phi), z}
 
-		engine_palette.nml[i] = n
+		engine_palette.nml[normal_idx] = n
 
-		for color_idx, component_idx in n {
-			engine_palette.rgb[i][component_idx] = u8(math.round((color_idx + 1) * 127.5))
+		for component, component_idx in n {
+			engine_palette.rgb[normal_idx][component_idx] = u8(math.round((component + 1) * 127.5))
 		}
 	}
 
-	for i in 0 ..< GREYS {
-		palette_idx := NORMALS + i
-		color := u8(math.round(f32(i) * 255 / (GREYS - 1)))
+	for grey_idx in 0 ..< GREYS_COUNT {
+		plte_idx := GREYS_FIRST + grey_idx
+		color := u8(math.round(f32(grey_idx) * 255 / (GREYS_COUNT - 1)))
 
-		engine_palette.gsl[palette_idx] = color
-		engine_palette.rgb[palette_idx] = {color, color, color}
+		engine_palette.gsl[plte_idx] = color
+		engine_palette.rgb[plte_idx] = {color, color, color}
 	}
 }
 
-mesh_palette :: proc(mesh: ^Mesh) -> RGB {
+mesh_palette :: proc(mesh: ^Mesh) -> Palette {
 	palette := engine_palette.rgb
 
 	copy(palette[TINTS_FIRST:], mesh.tints[:])

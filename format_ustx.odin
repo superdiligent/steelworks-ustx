@@ -3,24 +3,32 @@ package ustx
 import "core:slice"
 
 USTX_VERSION :: 1
+//
+// Every number in the file is little-endian, and the structs below and
+// in the rest of the package are copied to and from the file as they
+// are. That only works on a little-endian machine, which is every
+// machine we build for. If that ever changes, this is the place to swap
+// bytes on the way in and out.
+//
+#assert(ODIN_ENDIAN == .Little)
 USTX_Header :: struct #packed {
-	version:         u16le,
+	version:         u16,
 	variant:         u8, // kind of ustx file: Object, Environment, Material
 	tiles_count:     u8,
 	skins_count:     u8,
 	surfs_count:     u8,
-	verts_count:     u16le,
-	faces_count:     u16le,
+	verts_count:     u16,
+	faces_count:     u16,
 	bones_count:     u8,
 	socks_count:     u8,
 	anim_seqs_count: u8,
-	anim_keys_count: u16le,
-	anim_evts_count: u16le,
+	anim_keys_count: u16,
+	anim_evts_count: u16,
 }
 USTX_Section_Name :: [5]u8
 USTX_Section_Header :: struct #packed {
 	name: USTX_Section_Name,
-	size: u32le,
+	size: u32,
 }
 USTX_Variant :: enum u8 {
 	Object,
@@ -154,13 +162,13 @@ mesh_to_ustx_chunk :: proc(
 		tiles_count = u8(len(mesh.tiles)),
 		skins_count = u8(len(mesh.skins)),
 		surfs_count = u8(len(mesh.surfs)),
-		verts_count = u16le(len(mesh.verts)),
-		faces_count = u16le(len(mesh.faces)),
+		verts_count = u16(len(mesh.verts)),
+		faces_count = u16(len(mesh.faces)),
 		bones_count = u8(len(mesh.bones)),
 		socks_count = u8(len(mesh.socks)),
 		anim_seqs_count = u8(len(mesh.anim_seqs)),
-		anim_keys_count = u16le(len(mesh.anim_keys)),
-		anim_evts_count = u16le(len(mesh.anim_evts)),
+		anim_keys_count = u16(len(mesh.anim_keys)),
+		anim_evts_count = u16(len(mesh.anim_evts)),
 	}
 
 	kinds := slice.to_bytes(mesh.kinds)
@@ -221,7 +229,7 @@ append_ustx_section :: proc(
 ) {
 	section_header := transmute([size_of(USTX_Section_Header)]byte)USTX_Section_Header {
 		name = SECTION_NAMES[section_idx],
-		size = u32le(len(section_content)),
+		size = u32(len(section_content)),
 	}
 
 	append(out, ..section_header[:])

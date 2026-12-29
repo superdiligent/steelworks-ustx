@@ -92,10 +92,10 @@ SMOOTH_ANGLE_DEG :: 65
 // means its components need to be scaled down such that their squares
 // added together add up to 1.
 //
-face_normal :: proc(mesh: ^Mesh, face: Triangle) -> [3]f32 {
-	a := ([3]f32)(mesh.verts[face.verts[0]].position)
-	b := ([3]f32)(mesh.verts[face.verts[1]].position)
-	c := ([3]f32)(mesh.verts[face.verts[2]].position)
+face_normal :: proc(mesh: ^Mesh, face: Triangle) -> Normal3D {
+	a := mesh.verts[face.verts[0]].position
+	b := mesh.verts[face.verts[1]].position
+	c := mesh.verts[face.verts[2]].position
 
 	return linalg.normalize(linalg.cross(b - a, c - a))
 }
@@ -139,9 +139,9 @@ face_corner_angle :: proc(mesh: ^Mesh, face: Triangle, corner_idx: int) -> f32 {
 	//
 	// That corner references / sits at some vertex position.
 	//
-	here := ([3]f32)(mesh.verts[face.verts[corner_idx]].position)
-	next := ([3]f32)(mesh.verts[face.verts[(corner_idx + 1) % 3]].position)
-	prev := ([3]f32)(mesh.verts[face.verts[(corner_idx + 2) % 3]].position)
+	here := mesh.verts[face.verts[corner_idx]].position
+	next := mesh.verts[face.verts[(corner_idx + 1) % 3]].position
+	prev := mesh.verts[face.verts[(corner_idx + 2) % 3]].position
 
 	e1 := next - here
 	e2 := prev - here
@@ -218,32 +218,33 @@ mesh_vertex_corners :: proc(mesh: ^Mesh, allocator := context.allocator) -> ([]i
 	starts := make([]int, len(mesh.verts) + 1, allocator)
 
 	for face in mesh.faces {
-		for v in face.verts {
+		for vert_idx in face.verts {
 			//
-			// Here, `v` is an unsigned integer index in the mesh.verts,
-			// telling us which vertex this corner sits at.
+			// Here, `vert_idx` is an unsigned integer index in the
+			// mesh.verts, telling us which vertex this corner sits at.
 			//
-			// When we observe some vertex index `v` we know that it needs
-			// to appear one more time, which should shuffle the value at
-			// `starts[v + 1]` up by one, as it will sit later in the
-			// corner list.
+			// When we observe some vertex index `vert_idx` we know that
+			// it needs to appear one more time, which should shuffle the
+			// value at `starts[vert_idx + 1]` up by one, as it will sit
+			// later in the corner list.
 			//
-			// But this starts[v + 1] is just a counter of how many times
-			// the vertex v appeared as a corner, we will still need to
-			// accumulate them up into a running sum afterwards.
+			// But this starts[vert_idx + 1] is just a counter of how many
+			// times the vertex vert_idx appeared as a corner, we will
+			// still need to accumulate them up into a running sum
+			// afterwards.
 			//
-			starts[v + 1] += 1
+			starts[vert_idx + 1] += 1
 		}
 	}
 	//
 	// Now we do the running sum on top of our offsets that we collected
-	// already. Each `starts[v + 1]` should have `starts[v]` added to its
-	// value.
+	// already. Each `starts[vert_idx + 1]` should have `starts[vert_idx]`
+	// added to its value.
 	//
 	// Once this is done we have our index for the corners.
 	//
-	for v in 0 ..< len(mesh.verts) {
-		starts[v + 1] += starts[v]
+	for vert_idx in 0 ..< len(mesh.verts) {
+		starts[vert_idx + 1] += starts[vert_idx]
 	}
 	//
 	// Every face has 3 corners, but they could be shared or independent
@@ -256,10 +257,10 @@ mesh_vertex_corners :: proc(mesh: ^Mesh, allocator := context.allocator) -> ([]i
 	// represents we have already written in order to make sure we write
 	// to the correct corner index.
 	//
-	for face, f in mesh.faces {
-		for v, i in face.verts {
-			corners[starts[v] + filled[v]] = f * 3 + i
-			filled[v] += 1
+	for face, face_idx in mesh.faces {
+		for vert_idx, corner_idx in face.verts {
+			corners[starts[vert_idx] + filled[vert_idx]] = face_idx * 3 + corner_idx
+			filled[vert_idx] += 1
 		}
 	}
 
@@ -267,21 +268,21 @@ mesh_vertex_corners :: proc(mesh: ^Mesh, allocator := context.allocator) -> ([]i
 	return starts, corners
 }
 
-mesh_corner_normals :: proc(mesh: ^Mesh, buf: [][3]f32) {
+mesh_corner_normals :: proc(mesh: ^Mesh, buf: []Normal3D) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
-	facing := make([][3]f32, len(mesh.faces), context.temp_allocator)
+	facing := make([]Normal3D, len(mesh.faces), context.temp_allocator)
 	angles := make([]f32, len(mesh.faces) * 3, context.temp_allocator)
 	//
 	// Work out the face direction (normal) and the corner angle only
 	// once per face & corner, as each vertex could be used many times
 	// for man corners across many faces.
 	//
-	for face, f in mesh.faces {
-		facing[f] = face_normal(mesh, face)
+	for face, face_idx in mesh.faces {
+		facing[face_idx] = face_normal(mesh, face)
 
-		for i in 0 ..< 3 {
-			angles[f * 3 + i] = face_corner_angle(mesh, face, i)
+		for corner_idx in 0 ..< 3 {
+			angles[face_idx * 3 + corner_idx] = face_corner_angle(mesh, face, corner_idx)
 		}
 	}
 
@@ -299,7 +300,7 @@ mesh_corner_normals :: proc(mesh: ^Mesh, buf: [][3]f32) {
 
 	for face, face_idx in mesh.faces {
 		for vert_idx, corner_idx in face.verts {
-			sum: [3]f32 = {0, 0, 0}
+			sum: Vector3D = {0, 0, 0}
 
 			for other_corner_idx in corners[starts[vert_idx]:starts[vert_idx + 1]] {
 				other_face_idx := other_corner_idx / 3
@@ -372,8 +373,8 @@ mesh_corner_normals :: proc(mesh: ^Mesh, buf: [][3]f32) {
 place_normal :: proc(
 	placements: []Bone_Placement,
 	binding: Bone_Vertex_Binding,
-	normal: [3]f32,
-) -> [3]f32 {
+	normal: Normal3D,
+) -> Normal3D {
 	a := linalg.mul(placements[binding.bones[0]].turn, normal)
 	b := linalg.mul(placements[binding.bones[1]].turn, normal)
 

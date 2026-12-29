@@ -121,7 +121,7 @@ decode :: proc(data: []byte, allocator := context.allocator) -> (mesh: Mesh, err
 				return mesh, .Invalid_Chunk
 			}
 		case .PLTE:
-			if len(chunk_data) != size_of(RGB) {
+			if len(chunk_data) != size_of(Palette) {
 				return mesh, .Invalid_Chunk
 			}
 

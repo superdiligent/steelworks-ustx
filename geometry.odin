@@ -21,7 +21,20 @@ package ustx
 // Positive rotation, for the positive end of any axis then runs counter
 // clockwise.
 //
-Position3D :: [3]f32le
+Position3D :: [3]f32
+//
+// Three names for the same three numbers, to say what they mean. They
+// are plain aliases, so they mix freely in maths without casts (a
+// position minus a position is a vector, a position plus a vector is a
+// position), and the compiler does not tell them apart.
+//
+// * Position3D: a place in the mesh, in metres from origin.
+// * Vector3D:   a direction with a length, e.g. a move, an offset
+//               between two positions, or a surface axis.
+// * Normal3D:   a direction of length 1, e.g. which way a face faces.
+//
+Vector3D :: [3]f32
+Normal3D :: [3]f32
 //
 // Origin should be used in a way where the mesh is "placed at" origin
 // and the world can "turn around" the object e.g. under a persons feet,
@@ -55,7 +68,7 @@ Triangle :: struct #packed {
 	// how you define a, b and c basically tells us which side is the
 	// outside of the triangle.
 	//
-	verts:   [3]u16le, // index "pointers" to shared vertex definitions
+	verts:   [3]u16, // index "pointers" to shared vertex definitions
 	uvs:     [3][2]u8,
 	surface: u8, // 0 = no surface, N = surfs[N - 1]
 }

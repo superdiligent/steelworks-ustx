@@ -72,7 +72,7 @@ mesh_to_ihdr_chunk :: proc(mesh: ^Mesh) -> [image.PNG_IHDR_SIZE]byte {
 }
 
 @(private)
-mesh_to_plte_chunk :: proc(mesh: ^Mesh) -> [size_of(RGB)]byte {
+mesh_to_plte_chunk :: proc(mesh: ^Mesh) -> [size_of(Palette)]byte {
 	//
 	// Make a copy of the engine palette and then overwrite the mesh tint
 	// area of that array with the data from the mesh.
@@ -82,13 +82,13 @@ mesh_to_plte_chunk :: proc(mesh: ^Mesh) -> [size_of(RGB)]byte {
 	// We'll return the plain bytes with transmute which is like a "cast"
 	// that doesn't change any of the data.
 	//
-	return transmute([size_of(RGB)]byte)plte
+	return transmute([size_of(Palette)]byte)plte
 }
 
 @(private)
 write_plte_chunk_to_mesh :: proc(mesh: ^Mesh, chunk: []byte) {
-	plte := (^RGB)(raw_data(chunk))
-	copy(mesh.tints[:], plte[TINTS_FIRST:][:TINTS])
+	plte := (^Palette)(raw_data(chunk))
+	copy(mesh.tints[:], plte[TINTS_FIRST:][:TINTS_COUNT])
 }
 
 @(private)

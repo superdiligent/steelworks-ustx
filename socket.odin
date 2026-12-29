@@ -24,9 +24,9 @@ MESH_MAX_SOCKETS :: 16
 //
 Socket :: struct #packed {
 	title:    Mesh_Component_Title,
-	bone:     u8,
+	bone:     Bone_Slot,
 	position: Position3D,
-	turn:     [4]f32le,
+	turn:     [4]f32,
 }
 
 place_socket :: proc(
@@ -35,10 +35,10 @@ place_socket :: proc(
 	socket: Socket,
 ) -> Bone_Placement {
 	turn := quaternion(
-		x = f32(socket.turn.x),
-		y = f32(socket.turn.y),
-		z = f32(socket.turn.z),
-		w = f32(socket.turn.w),
+		x = socket.turn.x,
+		y = socket.turn.y,
+		z = socket.turn.z,
+		w = socket.turn.w,
 	)
 	//
 	// In order to place a socket we reuse the code for placing bones and

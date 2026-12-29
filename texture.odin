@@ -65,10 +65,10 @@ UV_TILE_KIND_PALETTE_INDICES := [UV_Tile_Kind][2]int {
 MESH_MAX_SURFACES :: 32
 MESH_MIN_SURFACE_ANGLE :: 30 * math.RAD_PER_DEG
 Surface :: struct #packed {
-	s_axis:   Position3D,
-	t_axis:   Position3D,
-	s_offset: f32le,
-	t_offset: f32le,
+	s_axis:   Vector3D,
+	t_axis:   Vector3D,
+	s_offset: f32,
+	t_offset: f32,
 	material: u8,
 }
 SURFACE_MIN_TEXELS_PER_METER :: 8
@@ -98,14 +98,14 @@ mesh_surface_is_valid :: proc(surf: Surface) -> bool {
 	// stripes, hence MESH_MIN_SURFACE_ANGLE.
 	//
 	area_actual := linalg.length(linalg.cross(surf.s_axis, surf.t_axis))
-	area_min := s_len * t_len * math.sin(f32le(MESH_MIN_SURFACE_ANGLE))
+	area_min := s_len * t_len * math.sin(f32(MESH_MIN_SURFACE_ANGLE))
 
 	if area_actual < area_min do return false
 
 	return true
 }
 
-Mesh_Skin_Index :: struct {
+Skin :: struct {
 	title: Mesh_Component_Title,
 	tiles: [UV_Tile_Kind]u8, // each skin maps to one tile of each kind
 }
@@ -115,9 +115,9 @@ MESH_MIN_UV_TILES :: len(UV_Tile_Kind)
 MESH_MAX_UV_TILES :: PNG_MAX_TILES_HORIZONTAL * PNG_MAX_TILES_VERTICAL
 
 mesh_tint_at_texel :: proc(mesh: ^Mesh, skin_idx: int, x: int, y: int) -> int {
-	index := int(mesh_skin_uv_tile_of_kind(mesh, skin_idx, .Diffuse)[y][x])
+	plte_idx := int(mesh_skin_uv_tile_of_kind(mesh, skin_idx, .Diffuse)[y][x])
 
-	return index - TINTS_FIRST
+	return plte_idx - TINTS_FIRST
 }
 //
 // Barycentric Coordinates
@@ -153,12 +153,12 @@ mesh_tint_on_face :: proc(
 
 	uv: [2]f32
 
-	for corner, i in face.uvs {
+	for corner_uv, corner_idx in face.uvs {
 		//
 		// This is equivalent to what the GPU does en masse in order to
 		// render the texture across a triangle.
 		//
-		uv += [2]f32{f32(corner.x), f32(corner.y)} * barycentric_coordinates[i]
+		uv += [2]f32{f32(corner_uv.x), f32(corner_uv.y)} * barycentric_coordinates[corner_idx]
 	}
 	//
 	// UVs run *between* texels as 0..192 (193 lines between 192 texels),
@@ -180,8 +180,8 @@ mesh_tile_to_rgba :: proc(mesh: ^Mesh, tile_idx: int, buf: [][4]u8) {
 	palette := mesh_palette(mesh)
 
 	for row, y in mesh.tiles[tile_idx] {
-		for index, x in row {
-			rgb := palette[index]
+		for plte_idx, x in row {
+			rgb := palette[plte_idx]
 			buf[y * UV_TILE_SIZE + x] = {rgb.r, rgb.g, rgb.b, 255}
 		}
 	}
@@ -197,14 +197,14 @@ mesh_skin_tile_to_rgba :: proc(mesh: ^Mesh, skin_idx: int, kind: UV_Tile_Kind, b
 // The positions passed here should be the positions at rest so that the
 // material texture doesn't slide over the mesh as it moves.
 //
-surface_texel :: proc(surf: Surface, position: [3]f32) -> [2]f32 {
+surface_texel :: proc(surf: Surface, position: Position3D) -> [2]f32 {
 	//
 	// A surface material is laid out along two axis s & t, in order to
 	// map a point in space to a texel we scale through dot product (and
 	// apply the offset of the surface).
 	//
-	s := linalg.dot(position, ([3]f32)(surf.s_axis)) + f32(surf.s_offset)
-	t := linalg.dot(position, ([3]f32)(surf.t_axis)) + f32(surf.t_offset)
+	s := linalg.dot(position, surf.s_axis) + surf.s_offset
+	t := linalg.dot(position, surf.t_axis) + surf.t_offset
 	//
 	// We return the position of the texel in the material for the
 	// position on the surface.
@@ -221,8 +221,8 @@ mesh_face_surface_texels :: proc(mesh: ^Mesh, face: Triangle) -> (texels: [3][2]
 
 	if surf == nil do return {}, false
 
-	for vert_idx, i in face.verts {
-		texels[i] = surface_texel(surf^, ([3]f32)(mesh.verts[vert_idx].position))
+	for vert_idx, corner_idx in face.verts {
+		texels[corner_idx] = surface_texel(surf^, mesh.verts[vert_idx].position)
 	}
 
 	return texels, true
@@ -245,7 +245,7 @@ mesh_tint_on_surface_face :: proc(
 	texels := mesh_face_surface_texels(mesh, face) or_return
 
 	st: [2]f32
-	for texel, i in texels do st += texel * barycentric_coordinates[i]
+	for texel, corner_idx in texels do st += texel * barycentric_coordinates[corner_idx]
 	//
 	// We wrap the calculated position around the tile so that the
 	// material repeast across the surface.

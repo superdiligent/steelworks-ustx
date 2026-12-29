@@ -7,9 +7,33 @@ MESH_MAX_BONES :: 32 // stored as u8
 MESH_MAX_ANIM_SEQUENCES :: 32
 MESH_QUATERNION_TOLERANCE :: 0.001
 
+//
+// Bones are numbered in two ways, and mixing them up is an easy mistake:
+//
+// * A bone index (bone_idx) is a position in mesh.bones, from 0.
+// * A bone slot is what the file stores wherever something follows a
+//   bone: slot 0 is the mesh itself, and slot N is mesh.bones[N - 1].
+//
+// Poses and placements have one entry per slot, so they are one longer
+// than mesh.bones and are indexed by slot directly.
+//
+Bone_Slot :: distinct u8
+
+bone_slot :: proc(bone_idx: int) -> Bone_Slot {
+	return Bone_Slot(bone_idx + 1)
+}
+//
+// The bone in a slot, or nil for slot 0 (the mesh itself).
+//
+slot_bone :: proc(bones: []Bone, slot: Bone_Slot) -> ^Bone {
+	if slot == 0 do return nil
+
+	return &bones[slot - 1]
+}
+
 Bone :: struct #packed {
 	title:      Mesh_Component_Title,
-	parent:     u8,
+	parent:     Bone_Slot,
 	head:       Position3D,
 	tail:       Position3D,
 	//
@@ -27,7 +51,7 @@ Bone :: struct #packed {
 }
 
 Bone_Vertex_Binding :: struct #packed {
-	bones: [2]u8, // any vertex may be affected by up to 2 bones
+	bones: [2]Bone_Slot, // any vertex may be affected by up to 2 bones
 	blend: u8, // how much of the blend is given to the second bone
 }
 //
@@ -37,7 +61,7 @@ Bone_Vertex_Binding :: struct #packed {
 //
 Bone_Pose :: struct {
 	turn: quaternion128,
-	move: [3]f32,
+	move: Vector3D,
 }
 //
 // After placement, here is the mesh-relative result for both the
@@ -46,25 +70,25 @@ Bone_Pose :: struct {
 //
 Bone_Placement :: struct {
 	turn: quaternion128,
-	head: [3]f32,
+	head: Position3D,
 }
 
 place_bones :: proc(bones: []Bone, poses: []Bone_Pose, placements: []Bone_Placement) {
 	placements[0] = {poses[0].turn, poses[0].move} // this is the mesh itself?
 
-	for bone, i in bones {
+	for bone, bone_idx in bones {
 		parent := placements[bone.parent]
-		pose := poses[i + 1]
+		pose := poses[bone_slot(bone_idx)]
 
-		offset: [3]f32
+		offset: Vector3D
 
-		if bone.parent > 0 {
-			offset = ([3]f32)(bone.head - bones[bone.parent - 1].head)
+		if parent_bone := slot_bone(bones, bone.parent); parent_bone != nil {
+			offset = bone.head - parent_bone.head
 		} else {
-			offset = ([3]f32)(bone.head)
+			offset = bone.head
 		}
 
-		placements[i + 1] = {
+		placements[bone_slot(bone_idx)] = {
 			//
 			// Each placement considers the parent bone placement which
 			// must have come before it as a result of strict ordering,
@@ -80,8 +104,8 @@ follow_bone_placement :: proc(
 	bones: []Bone,
 	placements: []Bone_Placement,
 	vertex_position_at_rest: Position3D,
-	bone: u8,
-) -> [3]f32 {
+	bone: Bone_Slot,
+) -> Position3D {
 	//
 	// We have a vertex and we want to figure out where it should sit,
 	// given some bones have moved in space (a join has had some
@@ -89,12 +113,13 @@ follow_bone_placement :: proc(
 	//
 	bone_joint_position_at_rest: Position3D
 
-	if bone > 0 {
+	if bone_at_rest := slot_bone(bones, bone); bone_at_rest != nil {
 		//
 		// The bones list is offset by 1 to account for the case of no
-		// bone being indicated by the value 0 when binding.
+		// bone being indicated by the value 0 when binding, which is
+		// what slot_bone handles for us.
 		//
-		bone_joint_position_at_rest = bones[bone - 1].head
+		bone_joint_position_at_rest = bone_at_rest.head
 	} else {
 		//
 		// This is implicit already but lets be explicit so I can
@@ -112,7 +137,7 @@ follow_bone_placement :: proc(
 		//
 		// Then, the offset between the joint and the vertex at rest.
 		// 
-		([3]f32)(vertex_position_at_rest - bone_joint_position_at_rest),
+		vertex_position_at_rest - bone_joint_position_at_rest,
 	)
 	//
 	// Finally, we have the vertex placement after the rotation of the
@@ -127,7 +152,7 @@ follow_bone_placement :: proc(
 	return placements[bone].head + vertex_offset_after_rotation
 }
 
-place_vertex :: proc(bones: []Bone, placements: []Bone_Placement, vert: Vertex) -> [3]f32 {
+place_vertex :: proc(bones: []Bone, placements: []Bone_Placement, vert: Vertex) -> Position3D {
 	//
 	// A vertex considers two bones at most, let's find out where they'd
 	// each like the vertex to sit!
@@ -189,36 +214,42 @@ mix_turns :: proc(a: [4]f32, b: [4]f32, ratio: f32, short_way: bool) -> [4]f32 {
 blend_poses :: proc(bones: []Bone, a: []Bone_Pose, b: []Bone_Pose, ratio: f32, buf: []Bone_Pose) {
 	share := clamp(ratio, 0, 1)
 
-	for i in 0 ..< len(buf) {
+	for pose_idx in 0 ..< len(buf) {
 		//
-		// []Bone_Pose at [0] is the mesh as a whole, so for a []Bone
-		// lookup we will offset by -1.
+		// []Bone_Pose is indexed by bone slot: [0] is the mesh as a
+		// whole, for which slot_bone gives us nil.
 		//
 		// Let's take the short way for the whole mesh (e.g. a large fan
 		// or carousel turning as a whole, or animate a mesh which has no
-		// actual bones) i.e. i == 0 and then after that when looking at
-		// individual bones, we must consider if the bone joint has
-		// continuous or revolute range of movement.
+		// actual bones) and then after that when looking at individual
+		// bones, we must consider if the bone joint has continuous or
+		// revolute range of movement.
 		//
 		// A continuous joint can always take the short way. A revolute
 		// joint should move through the rest pose.
 		//
-		short_way := i == 0 || bool(bones[i - 1].continuous)
+		bone := slot_bone(bones, Bone_Slot(pose_idx))
+		short_way := bone == nil || bool(bone.continuous)
 
-		turn := mix_turns(transmute([4]f32)a[i].turn, transmute([4]f32)b[i].turn, share, short_way)
+		turn := mix_turns(
+			transmute([4]f32)a[pose_idx].turn,
+			transmute([4]f32)b[pose_idx].turn,
+			share,
+			short_way,
+		)
 
-		buf[i] = {
+		buf[pose_idx] = {
 			turn = transmute(quaternion128)turn,
-			move = linalg.lerp(a[i].move, b[i].move, share),
+			move = linalg.lerp(a[pose_idx].move, b[pose_idx].move, share),
 		}
 	}
 }
 
 Animation_Sequence :: struct #packed {
-	title:       Mesh_Component_Title,
-	frame_count: u16le,
-	time:        f32le,
-	loop:        b8,
+	title:          Mesh_Component_Title,
+	keyframe_count: u16,
+	duration:       f32,
+	loop:           b8,
 }
 
 Animation_Keyframe_Kind :: enum u8 {
@@ -226,24 +257,24 @@ Animation_Keyframe_Kind :: enum u8 {
 	Move,
 }
 Animation_Keyframe :: struct #packed {
-	bone: u8, // offset again because 0 is the mesh itself
-	time: f32le,
+	bone: Bone_Slot, // 0 is the mesh itself
+	time: f32,
 	kind: Animation_Keyframe_Kind,
-	vals: [4]f32le, // quaternion if turn, position if move (last number is 0)
+	vals: [4]f32, // quaternion if turn, position if move (last number is 0)
 }
 
-sequence_keyframes :: proc(mesh: ^Mesh, index: int) -> []Animation_Keyframe {
+sequence_keyframes :: proc(mesh: ^Mesh, sequence_idx: int) -> []Animation_Keyframe {
 	starts := 0
-	length := mesh.anim_seqs[index].frame_count
+	length := mesh.anim_seqs[sequence_idx].keyframe_count
 
-	for seq in mesh.anim_seqs[:index] {
-		starts += int(seq.frame_count)
+	for seq in mesh.anim_seqs[:sequence_idx] {
+		starts += int(seq.keyframe_count)
 	}
 
 	return mesh.anim_keys[starts:][:length]
 }
 sequence_time :: proc(sequence: Animation_Sequence, time: f32) -> f32 {
-	duration := f32(sequence.time)
+	duration := sequence.duration
 
 	if sequence.loop {
 		return math.wrap(time, duration)
@@ -317,15 +348,15 @@ sample_channel :: proc(
 	//    frame specified for the channel.
 	//
 	//
-	if s_time >= f32(last.time) {
+	if s_time >= last.time {
 		prev = last
 		next = channel[0] if sequence.loop else prev
 	} else {
 		for frame in channel {
-			if s_time >= f32(frame.time) {
+			if s_time >= frame.time {
 				prev = frame
 			}
-			if s_time < f32(frame.time) {
+			if s_time < frame.time {
 				next = frame
 				break
 			}
@@ -335,20 +366,20 @@ sample_channel :: proc(
 	// Now we have our "book-ends" let's establish the "gap" and figure
 	// out how to interpolate appropriately!
 	//
-	next_time := f32(next.time)
-	prev_time := f32(prev.time)
+	next_time := next.time
+	prev_time := prev.time
 	span := next_time - prev_time
 
 	if sequence.loop && span <= 0 {
 		//
 		// If this was a wrapped loop (s_time after last frame) then we
 		// have a negative value because next time is 0 and prev time is
-		// some larger value approaching sequence.time.
+		// some larger value approaching sequence.duration.
 		//
-		// By adding sequence.time back on we get the distance when
+		// By adding sequence.duration back on we get the distance when
 		// wrapping.
 		//
-		span += f32(sequence.time)
+		span += sequence.duration
 	}
 	//
 	// In order to work out what proportion of the interpolated pose
@@ -359,8 +390,8 @@ sample_channel :: proc(
 	//
 	// Time to interpolate (Let's BERRY BLENDER!)
 	//
-	a := ([4]f32)(prev.vals)
-	b := ([4]f32)(next.vals)
+	a := prev.vals
+	b := next.vals
 
 	if c_kind == .Move {
 		//
@@ -377,7 +408,7 @@ sample_channel :: proc(
 // poses so that we don't have to re-allocate and de-allocate on every
 // call.
 //
-sample_sequence :: proc(mesh: ^Mesh, index: int, time: f32, buf: []Bone_Pose) {
+sample_sequence :: proc(mesh: ^Mesh, sequence_idx: int, time: f32, buf: []Bone_Pose) {
 	//
 	// We will reset every pose in the buffer to an empty quaternion turn
 	// and no move.
@@ -395,9 +426,9 @@ sample_sequence :: proc(mesh: ^Mesh, index: int, time: f32, buf: []Bone_Pose) {
 	//
 	//
 	//
-	sequence := mesh.anim_seqs[index]
+	sequence := mesh.anim_seqs[sequence_idx]
 	channels := Animation_Sequence_Channel_Iterator {
-		frames = sequence_keyframes(mesh, index),
+		frames = sequence_keyframes(mesh, sequence_idx),
 	}
 
 	for channel in next_channel(&channels) {
@@ -418,20 +449,20 @@ sample_sequence :: proc(mesh: ^Mesh, index: int, time: f32, buf: []Bone_Pose) {
 Animation_Event :: struct #packed {
 	title:    Mesh_Component_Title,
 	sequence: u8,
-	time:     f32le,
+	time:     f32,
 }
 
-sequence_events :: proc(mesh: ^Mesh, index: int) -> []Animation_Event {
+sequence_events :: proc(mesh: ^Mesh, sequence_idx: int) -> []Animation_Event {
 	first := 0
 	//
 	// Animation events are laid out in the order of the sequences.
 	//
-	for first < len(mesh.anim_evts) && int(mesh.anim_evts[first].sequence) < index {
+	for first < len(mesh.anim_evts) && int(mesh.anim_evts[first].sequence) < sequence_idx {
 		first += 1
 	}
 
 	until := first
-	for until < len(mesh.anim_evts) && int(mesh.anim_evts[until].sequence) == index {
+	for until < len(mesh.anim_evts) && int(mesh.anim_evts[until].sequence) == sequence_idx {
 		until += 1
 	}
 
@@ -444,8 +475,8 @@ event_count_between :: proc(
 	from: f32,
 	to: f32,
 ) -> int {
-	time := f32(event.time)
-	duration := f32(sequence.time)
+	time := event.time
+	duration := sequence.duration
 
 	if !sequence.loop {
 		return 1 if from <= time && time < to else 0
