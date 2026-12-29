@@ -55,7 +55,7 @@ Triangle :: struct #packed {
 	// how you define a, b and c basically tells us which side is the
 	// outside of the triangle.
 	//
-	verts:   [3]u16le, // pointers to shared vertex definitions
+	verts:   [3]u16le, // index "pointers" to shared vertex definitions
 	uvs:     [3][2]u8,
 	surface: u8, // 0 = no surface, N = surfs[N - 1]
 }
