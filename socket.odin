@@ -1,6 +1,6 @@
 package ustx
 
-MESH_MAX_SOCKETS :: 16
+MESH_MAX_SOCKETS :: 32
 //
 // A socket is a point on a character or object where we can attach or
 // place something which relates to it rigidly. For instance, a character
@@ -34,12 +34,7 @@ place_socket :: proc(
 	placements: []Bone_Placement,
 	socket: Socket,
 ) -> Bone_Placement {
-	turn := quaternion(
-		x = socket.turn.x,
-		y = socket.turn.y,
-		z = socket.turn.z,
-		w = socket.turn.w,
-	)
+	turn := quaternion(x = socket.turn.x, y = socket.turn.y, z = socket.turn.z, w = socket.turn.w)
 	//
 	// In order to place a socket we reuse the code for placing bones and
 	// vertices. The rotational aspect borrows from bones, whereas the
